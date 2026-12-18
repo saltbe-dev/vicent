@@ -1,6 +1,7 @@
 # Vicent: plan (Phase 0)
 
-Status: proposal, waiting for the owner's `ok fase 0`. Nothing here is built yet.
+Status: Phase 0 plan; the owner's decisions on the open questions are recorded in
+[Decisions](#decisions). Nothing here is built yet.
 
 Facts about third-party products, prices and terms were checked on **2026-12-18**, with
 the sources listed at the end. They change often: anything marked **unconfirmed** must be
@@ -21,7 +22,7 @@ checked again before code depends on it.
 | Link                      | A Go component `brine-link`, outbound-only WebSocket to Brine over LAN/Tailscale, paired like a Brine device.                                                                                                                 |
 | Saltbe account            | The same client as Brine's, moved to a shared public Go package; the auth service gets a new public client `vicent`.                                                                                                          |
 
-Decisions the owner has to take are collected in [Open decisions](#open-decisions) at the end.
+The owner's decisions on the questions this plan raised are in [Decisions](#decisions) at the end.
 
 ---
 
@@ -54,8 +55,10 @@ photo editor, video editor). Vicent never calls Anthropic's API with the subscri
      the user's own API key, not a subscription token).
 - **Terms that bind Vicent** (Gemini API Additional Terms, March 2026): users 18+; on unpaid
   services Google may use and human-review inputs and outputs; **an app available in the
-  EEA, UK or Switzerland may use only paid services**. Since Vicent is BYOK, it asks for a
-  key from a billed project and says why. No clause found for or against end users bringing
+  EEA, UK or Switzerland may use only paid services**. Since Vicent is BYOK: where the
+  terms require it (EEA, UK, Switzerland), Vicent requires a key from a billed project and
+  says why; elsewhere it recommends one and accepts a free key, with a warning that Google
+  may use and review what is sent. No clause found for or against end users bringing
   their own key (**unconfirmed**; ask Google if Saltbe later sells credits).
 
 Other current Gemini text models, for reference: `gemini-4-carbon` ($4 / $20),
@@ -93,7 +96,7 @@ The license says nothing about AGPL.
 The problem: Vicent is AGPL. Shipping Remotion inside it imposes "further restrictions"
 that AGPL §10 forbids, and an exception from Saltbe cannot change who has to pay Remotion.
 
-**Proposal:**
+**Proposal (accepted, see [Decisions](#decisions)):**
 
 1. Vicent's core never includes or requires Remotion. Code-defined video goes through an
    interface, `CodeVideoEngine` (compose, preview, render).
@@ -201,15 +204,14 @@ later (import a Penpot board through its MCP, like Figma).
 | Change "in every screen"                     | —                                                                | Frames share components and a tokens file; HMR updates every frame. The agent is told the component's file, not only the element.                                                                                                                               |
 
 **Where the code lives:** `pick.js` and the preview proxy become a **shared component**
-(a public Go package plus the JS file, in Brine's repository or a small
-`saltbe-dev/preview` module) used by Brine and by `vicent-core`. No copy.
+(a public Go package plus the JS file, under `pkg/` in Brine's repository) used by Brine and by `vicent-core`. No copy.
 
-**Standalone first (recommended):** in Phase 1 `vicent-core` runs the project's dev server
+**Standalone first (decided):** in Phase 1 `vicent-core` runs the project's dev server
 itself, in an authorized folder, behind the shared preview proxy, and runs `claude` with
 the Vicent MCP. Brine as the execution backend (containers, remote sessions) comes in
 Phase 9, as the addendum asks. Trade-off: without Brine, the dev server and the agent run
 on the user's machine without a container, limited to the project folder by Claude Code's
-own permissions and Vicent's folder rule (see Open decisions).
+own permissions and Vicent's folder rule.
 
 **Project shape:** a Vite + React + Tailwind repo with `vicent.json` (frames: id, path,
 size, kind), `tokens.json` (W3C Design Tokens format, compiled to CSS variables and the
@@ -341,8 +343,7 @@ number-matching approval on paired devices. `brine-link` reuses that.
 9. Resource abuse (endless renders): per-job limits and a queue the user can see and stop.
 10. Relay (later): sees only encrypted bytes and metadata; it can drop traffic, not read it.
 
-**Where it lives:** a Go package and small binary in Brine's repository (or its own
-`saltbe-dev/link` module), so Keeper and Gunter use it too. Vicent adds only its bridges.
+**Where it lives:** a Go package (`pkg/link`) and small binary in Brine's repository, so Keeper and Gunter use it too. Vicent adds only its bridges.
 
 ## 7. Order of the tracks
 
@@ -356,7 +357,7 @@ Then:
 1. Design: canvas and frames (Phase 1), tokens, components, export (Phase 2).
 2. Photos: presets (Phase 3) and editing (Phase 4). Self-contained, no license questions.
 3. Video in real time (Phase 5), with the ffmpeg wrapper.
-4. Code video + CodeBrain (Phase 6), after the owner decides on Remotion.
+4. Code video + CodeBrain (Phase 6): HyperFrames built in, Remotion as an optional plugin.
 5. Generation (Phase 7), Auto-MCP (Phase 8), Link + Brine (Phase 9), style memory (Phase 10).
 
 No change to the prompt's order, except that the ffmpeg bridge is built in Phase 5 (it is
@@ -381,8 +382,7 @@ Brine's README):
   it.
 
 **Reuse, not copy:** `internal/saltbe` imports nothing else from Brine; it needs only two
-interfaces (`Secrets`, `Settings`). It moves to a public package (e.g.
-`github.com/saltbe-dev/brine/pkg/saltbe`, or a small `saltbe-dev/saltbe-go` module) with
+interfaces (`Secrets`, `Settings`). It moves to a public package (`pkg/saltbe` in Brine's repository) with
 the client id, issuer variable name and product name as parameters. Brine and Vicent import
 it. The same applies to `internal/vault`. This is a change in Brine's repository, done there
 in its own pull request, not here.
@@ -437,18 +437,22 @@ Vicent MCP tools (first set): `list_frames`, `add_frame`, `edit_element`, `move_
 `estimate_cost`, `generate_image`, `generate_video`, `export`. Each tool checks allowed
 folders and never overwrites an original.
 
-## Open decisions
+## Decisions
 
-1. **Remotion:** accept the proposal (HyperFrames built in, Remotion as an optional plugin,
-   AGPL §7 permission)? The MVP's "3 Remotion templates" would ship as HyperFrames
-   templates first.
-2. **Phase 1 without Brine:** run the dev server and `claude` on the user's machine (no
-   container), with Brine as a backend from Phase 9? Or require Brine from Phase 1?
-3. **Shared packages:** extract `saltbe`, `vault`, the preview proxy, `memory` and `link`
-   as public packages in Brine's repository (`pkg/`), or as separate `saltbe-dev/*` modules?
-4. **Gemini:** require a paid key everywhere (simplest, and required in EEA/UK/CH), or
-   allow free keys outside those regions?
-5. **Second generator:** fal.ai, or a single-vendor alternative?
+Taken by the owner on 2026-12-18:
+
+1. **Remotion:** accepted. HyperFrames is built in; Remotion is an optional plugin the user
+   installs, under its own license, with an AGPL §7 additional permission from the
+   maintainer. The MVP's three templates ship as HyperFrames templates first.
+2. **Phase 1 without Brine:** yes. The dev server and `claude` run directly on the user's
+   machine (no container), limited to authorized folders. Brine comes in later, as the
+   execution backend.
+3. **Shared packages:** under `pkg/` in Brine's repository for now (`saltbe`, `vault`, the
+   preview proxy and `pick.js`, `memory`, `link`). They move to modules of their own only
+   when a third product needs them.
+4. **Gemini key:** a paid key is required only where the terms demand it (EEA, UK,
+   Switzerland); elsewhere it is recommended, and a free key is accepted with a warning.
+5. **Second generator:** fal.ai.
 
 ## Sources (checked 2026-12-18)
 
