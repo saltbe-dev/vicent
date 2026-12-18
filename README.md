@@ -4,8 +4,8 @@
 slides, posts, photos and videos by talking and pointing, with a live preview. Open source:
 it uses your own AI subscriptions and keys, and your files stay on your machine.
 
-> **Status: early, planning.** There is no release yet. The plan is in
-> [docs/plan.md](docs/plan.md).
+> **Status: early.** No release yet. The design track's canvas works from source (below);
+> the plan is in [docs/plan.md](docs/plan.md).
 
 ## What it will do
 
@@ -26,3 +26,66 @@ it uses your own AI subscriptions and keys, and your files stay on your machine.
 License: [AGPL-3.0](LICENSE). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
 Vicent™ and Saltbe™ are trademarks of Lucas Ultremare: forks are welcome under their own
 name ([TRADEMARKS.md](TRADEMARKS.md)).
+
+## Try it (from source)
+
+Needs Go, Node 24, pnpm, git, and [Claude Code](https://code.claude.com) signed in on this
+computer (Vicent runs your own CLI; it never uses your subscription's token itself).
+
+```sh
+pnpm install && pnpm build                  # the UI, into internal/web/ui
+go build -o vicent ./cmd/vicent             # the UI is embedded into the binary
+./vicent up                                 # vicent-core, on 127.0.0.1:7633
+./vicent folders allow ~/design             # Vicent reads and writes only in allowed folders
+./vicent project new "Todo" ~/design/todo   # a React app with one phone frame
+./vicent ui --open                          # sign the browser in
+```
+
+Or the desktop window: `cd desktop && pnpm install && pnpm start`.
+
+In a project, every frame on the canvas is a page of the app, running in its dev server.
+Turn on **Select** (`S`) to point at an element and say what to change, or drag one to
+move it; or ask in the chat. Every request, frame change and undo is its own git commit in
+the project, listed in **History**, where each can be undone (`Ctrl+Z` undoes the last).
+
+## Develop
+
+```sh
+go test ./...                               # Go: core, preview, agent runs (with a fake claude)
+pnpm test && pnpm typecheck                 # UI
+(cd desktop && node --test)
+VICENT_DEV_DAEMON=http://127.0.0.1:7633 pnpm dev   # UI with hot reload, against a running core
+```
+
+`VICENT_DATA_DIR` moves all state; `VICENT_CLAUDE_BIN` picks the Claude Code binary;
+`VICENT_LISTEN` the web address (127.0.0.1 only for now).
+
+## Layout
+
+```
+cmd/vicent              vicent-core daemon (`vicent up`) and CLI
+internal/api            the web UI's API (cookie, same-origin) and the owner-only control socket
+internal/project        vicent.json (frames), the app template, the Vite plugin that marks source locations
+internal/devserver      each project's dev server: install, start on a free port, stop
+internal/preview        each project's preview origin; injects Brine's Select (brine/pick.js)
+internal/agent          one headless Claude Code run per request, with the Vicent MCP
+internal/mcpserver      the Vicent MCP server (frame tools), talking to the daemon
+internal/gitx           a commit per change, undo by revert, the .git guard
+internal/folders        the allowed-folders rule
+ui/                     the web UI (Vite, React, Tailwind): canvas, Select, chat, history
+desktop/                the desktop window (Electron)
+docs/                   the plan
+```
+
+## Rules the code enforces
+
+- Vicent reads and writes only inside allowed folders (resolved, links included).
+- The agent is the person's own `claude` CLI, run headless with file tools and Vicent's
+  tools only: no shell, no web. Its request goes on stdin.
+- Every change is its own commit; undo is a new commit that reverts it, so nothing is lost.
+- Git runs with hooks and fsmonitor off, and not at all in a project whose `.git` (config,
+  hooks, info) changed behind Vicent's back, until a person checks it.
+- Each project's preview has its own origin, may be framed only by the UI, never gets the
+  UI's cookie, and cannot install a service worker. Messages from a frame are untrusted
+  and checked again by the core.
+- The web UI answers only `127.0.0.1`/`localhost`, and changes only from its own origin.

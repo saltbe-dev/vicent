@@ -1,0 +1,15 @@
+{
+  "name": "vicent-desktop",
+  "version": "0.1.0-dev",
+  "private": true,
+  "description": "Vicent's desktop app: the UI vicent-core serves, in its own window.",
+  "license": "AGPL-3.0-only",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2"
+  }
+}

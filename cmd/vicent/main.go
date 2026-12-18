@@ -149,7 +149,7 @@ func up(args []string) error {
 	go func() { _ = web.Serve(wl) }()
 	go func() { _ = ctl.Serve(cl) }()
 	log.Info("vicent is up", "ui", srv.UIOrigin(), "data", dir)
-	fmt.Fprintf(os.Stderr, "Open the UI: %s/auth#t=%s\n", srv.UIOrigin(), srv.SignInToken())
+	fmt.Fprintln(os.Stderr, "Open the UI with `vicent ui --open` (or the desktop app).")
 	<-ctx.Done()
 	log.Info("stopping")
 	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

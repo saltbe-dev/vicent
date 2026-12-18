@@ -1,0 +1,16 @@
+{
+  "name": "vicent",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "build": "pnpm --filter vicent-ui build",
+    "dev": "pnpm --filter vicent-ui dev",
+    "typecheck": "pnpm --filter vicent-ui typecheck",
+    "test": "pnpm --filter vicent-ui test"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@12.9.0"
+}

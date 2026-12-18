@@ -1,5 +1,5 @@
 import { StrictMode, type ComponentType } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import "./index.css";
 
 // Each file in src/frames is a frame: /frames/<file name> shows it.
@@ -28,7 +28,10 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(
+// One root, also when a new frame file makes this module update.
+const el = document.getElementById("root") as HTMLElement & { vicentRoot?: Root };
+el.vicentRoot ??= createRoot(el);
+el.vicentRoot.render(
   <StrictMode>
     <App />
   </StrictMode>,

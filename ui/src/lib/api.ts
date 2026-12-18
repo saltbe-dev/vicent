@@ -1,0 +1,139 @@
+// The daemon's API (internal/api). Same origin, signed in with a cookie.
+
+export interface Frame {
+  id: string;
+  name: string;
+  path: string;
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+}
+
+export interface Preset {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+}
+
+export interface ProjectInfo {
+  id: string;
+  name: string;
+  dir: string;
+  created: string;
+  allowed?: boolean;
+}
+
+export interface DevStatus {
+  state: "stopped" | "installing" | "starting" | "running" | "failed";
+  port?: number;
+  error?: string;
+  log?: string[];
+}
+
+export interface RunInfo {
+  id: string;
+  title: string;
+  started: string;
+}
+
+export interface ProjectView {
+  project: ProjectInfo;
+  config: { name: string; frames: Frame[]; framesDir?: string };
+  dev: DevStatus;
+  preview?: string;
+  run?: RunInfo;
+  presets: Preset[];
+  tampered?: boolean;
+}
+
+export interface Message {
+  kind: "user" | "text" | "tool" | "done" | "error";
+  text: string;
+  at: string;
+}
+
+export interface HistoryEntry {
+  commit: string;
+  subject: string;
+  when: string;
+  vicent: boolean;
+  undone: boolean;
+  of?: string;
+}
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    credentials: "same-origin",
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let data: unknown = undefined;
+  try {
+    data = text ? JSON.parse(text) : undefined;
+  } catch {
+    /* not JSON */
+  }
+  if (!res.ok) {
+    const msg = (data as { error?: string } | undefined)?.error ?? `${res.status} ${res.statusText}`;
+    throw new ApiError(msg, res.status);
+  }
+  return data as T;
+}
+
+export const api = {
+  signIn: (token: string) => call<{ ok: boolean }>("POST", "/api/auth", { token }),
+  me: () => call<{ ok: boolean }>("GET", "/api/me"),
+  folders: () => call<{ folders: string[] }>("GET", "/api/folders"),
+  allowFolder: (path: string) => call<{ folders: string[] }>("POST", "/api/folders", { path }),
+  removeFolder: (path: string) => call<{ folders: string[] }>("DELETE", "/api/folders", { path }),
+  projects: () => call<{ projects: ProjectInfo[] }>("GET", "/api/projects"),
+  newProject: (name: string, dir: string) => call<ProjectInfo>("POST", "/api/projects", { name, dir }),
+  importProject: (dir: string) => call<ProjectInfo>("POST", "/api/projects/import", { dir }),
+  project: (id: string) => call<ProjectView>("GET", `/api/projects/${id}`),
+  open: (id: string) => call<ProjectView>("POST", `/api/projects/${id}/open`),
+  trust: (id: string) => call<{ ok: boolean }>("POST", `/api/projects/${id}/trust`),
+  addFrame: (id: string, f: { id: string; name: string; preset?: string; width?: number; height?: number }) =>
+    call<{ frames: Frame[] }>("POST", `/api/projects/${id}/frames`, f),
+  updateFrame: (id: string, fid: string, f: Partial<Omit<Frame, "id">> & { preset?: string }) =>
+    call<{ frames: Frame[] }>("PATCH", `/api/projects/${id}/frames/${fid}`, f),
+  removeFrame: (id: string, fid: string) => call<{ frames: Frame[] }>("DELETE", `/api/projects/${id}/frames/${fid}`),
+  ask: (id: string, body: { text: string; frame?: string; pick?: unknown }) =>
+    call<RunInfo>("POST", `/api/projects/${id}/ask`, body),
+  cancel: (id: string) => call<{ ok: boolean }>("POST", `/api/projects/${id}/cancel`),
+  chat: (id: string) => call<{ messages: Message[]; run?: RunInfo }>("GET", `/api/projects/${id}/chat`),
+  history: (id: string) => call<{ history: HistoryEntry[] }>("GET", `/api/projects/${id}/history`),
+  undo: (id: string, commit: string) => call<{ commit: string }>("POST", `/api/projects/${id}/undo`, { commit }),
+};
+
+/** A server event (internal/events). */
+export interface ServerEvent {
+  type: string;
+  project?: string;
+  data?: unknown;
+}
+
+/** Listens to the daemon's events; the browser reconnects by itself. */
+export function listen(on: (e: ServerEvent) => void): () => void {
+  const es = new EventSource("/api/events");
+  es.onmessage = (m) => {
+    try {
+      on(JSON.parse(m.data) as ServerEvent);
+    } catch {
+      /* ignore */
+    }
+  };
+  return () => es.close();
+}
