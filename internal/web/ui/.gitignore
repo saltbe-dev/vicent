@@ -1,0 +1,4 @@
+# Built by `pnpm build` (ui/). Only the placeholder is kept in git.
+*
+!.gitignore
+!placeholder.html

@@ -1,0 +1,235 @@
+package agent
+
+import (
+	"fmt"
+	"path"
+	"regexp"
+	"strings"
+)
+
+// SystemPrompt is added to Claude Code's own for every design request.
+const SystemPrompt = `You are Vicent's designer. The person designs an app, slides or posts in Vicent: every frame on Vicent's canvas is a page of this project running live, so the code you write is the design. They point at elements and ask for changes; Vicent shows them the result as soon as you save.
+
+Rules:
+- Make the change asked for, well and completely, and nothing else. Keep the project's style.
+- Change the source, never the generated output. When the request names an element, its source location is given; start there.
+- A change for "every screen", or for a kind of element (all primary buttons), belongs in the shared component or the design tokens (CSS variables), so every frame follows.
+- Frames are in vicent.json; change them only with the Vicent tools (list_frames, add_frame, update_frame, remove_frame). A new frame of this project's template is a page in src/frames/<id>.tsx, created by add_frame; then write its content.
+- You cannot run commands. The dev server is already running and reloads by itself. Do not add dependencies.
+- Never touch .git, node_modules or files outside the project.
+- When done, say in one or two short sentences what you changed. Vicent saves each request as its own undoable change.`
+
+// Element is an element as Brine's selector describes it (pick.js). It
+// comes from the page, which the agent writes: untrusted.
+type Element struct {
+	Tag       string            `json:"tag"`
+	ID        string            `json:"id,omitempty"`
+	Classes   []string          `json:"classes,omitempty"`
+	Text      string            `json:"text,omitempty"`
+	Selector  string            `json:"selector,omitempty"`
+	HTML      string            `json:"html,omitempty"`
+	Attrs     map[string]string `json:"attrs,omitempty"`
+	Box       *Box              `json:"box,omitempty"`
+	Style     map[string]string `json:"style,omitempty"`
+	Component *Component        `json:"component,omitempty"`
+}
+
+// Box is an element's place in its page.
+type Box struct{ X, Y, W, H int }
+
+// Component is the framework's component around an element.
+type Component struct {
+	Framework string `json:"framework,omitempty"`
+	Name      string `json:"name,omitempty"`
+	File      string `json:"file,omitempty"`
+}
+
+// Pick is a selection or a move in a frame.
+type Pick struct {
+	Kind   string   `json:"kind"` // "select" or "move"
+	El     Element  `json:"el"`
+	Target *Element `json:"target,omitempty"`
+	Where  string   `json:"where,omitempty"` // before, after, inside
+	Page   string   `json:"page"`
+}
+
+// FrameInfo is the frame a pick came from.
+type FrameInfo struct {
+	ID, Name      string
+	Width, Height int
+}
+
+var (
+	tagRe    = regexp.MustCompile(`^[a-z][a-z0-9-]{0,40}$`)
+	srcRe    = regexp.MustCompile(`data-vicent-src="([^"]{1,200})"`)
+	srcValRe = regexp.MustCompile(`^([A-Za-z0-9_./@+-]{1,180}\.[jt]sx?):(\d{1,6}):(\d{1,5})$`)
+	ctrlRe   = regexp.MustCompile(`[\x00-\x1f\x7f-\x9f\x{2028}\x{2029}\x{202a}-\x{202e}\x{2066}-\x{2069}]+`)
+)
+
+var styleKeys = []string{"color", "background-color", "font-size", "font-weight", "padding", "margin", "border-radius", "display", "gap"}
+var attrKeys = []string{"href", "src", "alt", "aria-label", "role", "data-testid", "name", "type", "placeholder"}
+
+func clean(s string, max int) string {
+	s = strings.TrimSpace(ctrlRe.ReplaceAllString(s, " "))
+	if r := []rune(s); len(r) > max {
+		s = string(r[:max-1]) + "…"
+	}
+	return s
+}
+
+// Clean checks and trims a pick from the page. It fails when the pick is
+// not one Brine's selector could have sent.
+func (p *Pick) Clean() error {
+	if p.Kind != "select" && p.Kind != "move" {
+		return fmt.Errorf("unknown pick %q", p.Kind)
+	}
+	if err := p.El.clean(); err != nil {
+		return err
+	}
+	if p.Kind == "move" {
+		if p.Target == nil {
+			return fmt.Errorf("a move needs a target")
+		}
+		if err := p.Target.clean(); err != nil {
+			return err
+		}
+		if p.Where != "before" && p.Where != "after" && p.Where != "inside" {
+			return fmt.Errorf("unknown place %q", p.Where)
+		}
+	} else {
+		p.Target, p.Where = nil, ""
+	}
+	p.Page = clean(p.Page, 300)
+	if !strings.HasPrefix(p.Page, "/") || strings.HasPrefix(p.Page, "//") {
+		p.Page = "/"
+	}
+	return nil
+}
+
+func (e *Element) clean() error {
+	if !tagRe.MatchString(e.Tag) {
+		return fmt.Errorf("not an element")
+	}
+	e.ID = clean(e.ID, 100)
+	var cl []string
+	for i, c := range e.Classes {
+		if i >= 6 {
+			break
+		}
+		if c = clean(c, 60); c != "" {
+			cl = append(cl, c)
+		}
+	}
+	e.Classes = cl
+	e.Text = clean(e.Text, 80)
+	e.Selector = clean(e.Selector, 300)
+	e.HTML = clean(e.HTML, 300)
+	a := map[string]string{}
+	for _, k := range attrKeys {
+		if v := clean(e.Attrs[k], 200); v != "" {
+			a[k] = v
+		}
+	}
+	e.Attrs = a
+	st := map[string]string{}
+	for _, k := range styleKeys {
+		if v := clean(e.Style[k], 80); v != "" {
+			st[k] = v
+		}
+	}
+	e.Style = st
+	if e.Component != nil {
+		c := Component{Framework: clean(e.Component.Framework, 20), Name: clean(e.Component.Name, 80), File: clean(e.Component.File, 200)}
+		if c.Framework != "react" && c.Framework != "vue" && c.Framework != "svelte" {
+			c.Framework = ""
+		}
+		if c.Name == "" && c.File == "" {
+			e.Component = nil
+		} else {
+			e.Component = &c
+		}
+	}
+	return nil
+}
+
+// Source is the element's place in the source (from data-vicent-src): a
+// file inside the project, with line and column, or "".
+func (e *Element) Source() string {
+	m := srcRe.FindStringSubmatch(e.HTML)
+	if m == nil {
+		return ""
+	}
+	v := strings.ReplaceAll(m[1], "&quot;", "")
+	sm := srcValRe.FindStringSubmatch(v)
+	if sm == nil {
+		return ""
+	}
+	if f := path.Clean(sm[1]); f != sm[1] || strings.HasPrefix(f, "../") || strings.HasPrefix(f, "/") {
+		return ""
+	}
+	return v
+}
+
+func (e *Element) lines() []string {
+	var l []string
+	if src := e.Source(); src != "" {
+		l = append(l, "- source: "+src)
+	}
+	html := srcRe.ReplaceAllString(e.HTML, "")
+	html = strings.Join(strings.Fields(strings.Replace(html, "< ", "<", 1)), " ")
+	html = strings.Replace(html, " >", ">", 1)
+	if html != "" {
+		l = append(l, "- element: "+html)
+	} else {
+		l = append(l, "- element: <"+e.Tag+">")
+	}
+	if e.Text != "" {
+		l = append(l, fmt.Sprintf("- text: %q", e.Text))
+	}
+	if e.Component != nil {
+		c := e.Component.Name
+		if e.Component.File != "" {
+			c = strings.TrimSpace(c + " (" + e.Component.File + ")")
+		}
+		l = append(l, "- component: "+c)
+	}
+	if e.Selector != "" {
+		l = append(l, "- selector: "+e.Selector)
+	}
+	if len(e.Style) > 0 {
+		var parts []string
+		for _, k := range styleKeys {
+			if v, ok := e.Style[k]; ok {
+				parts = append(parts, k+": "+v)
+			}
+		}
+		l = append(l, "- computed style: "+strings.Join(parts, "; "))
+	}
+	return l
+}
+
+// PickPrompt is the request for a pick and the person's note.
+func PickPrompt(p Pick, f FrameInfo, note string) string {
+	note = strings.TrimSpace(note)
+	where := fmt.Sprintf("frame %q (%s, %d×%d, page %s)", f.Name, f.ID, f.Width, f.Height, p.Page)
+	var l []string
+	if p.Kind == "select" {
+		l = append(l, "In "+where+" I selected this element:")
+		l = append(l, p.El.lines()...)
+		l = append(l, "", "Change: "+note)
+	} else {
+		l = append(l, "In "+where+" I dragged an element to a new place. Move this element:")
+		l = append(l, p.El.lines()...)
+		if p.Where == "inside" {
+			l = append(l, "to inside this one (as its last child):")
+		} else {
+			l = append(l, "to "+p.Where+" this one:")
+		}
+		l = append(l, p.Target.lines()...)
+		l = append(l, "", "Change the source code so the page renders in this order.")
+		if note != "" {
+			l = append(l, "Notes: "+note)
+		}
+	}
+	return strings.Join(l, "\n")
+}

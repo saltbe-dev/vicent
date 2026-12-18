@@ -1,0 +1,443 @@
+package api_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/saltbe-dev/vicent/internal/agent"
+	"github.com/saltbe-dev/vicent/internal/api"
+	"github.com/saltbe-dev/vicent/internal/events"
+	"github.com/saltbe-dev/vicent/internal/gitx"
+	"github.com/saltbe-dev/vicent/internal/paths"
+	"github.com/saltbe-dev/vicent/internal/project"
+	"github.com/saltbe-dev/vicent/internal/state"
+)
+
+type env struct {
+	t      *testing.T
+	srv    *api.Server
+	hub    *events.Hub
+	client *http.Client
+	work   string
+	data   string
+}
+
+func build(t *testing.T, pkg, out string) {
+	t.Helper()
+	cmd := exec.Command("go", "build", "-o", out, pkg)
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("build %s: %v", pkg, err)
+	}
+}
+
+func newEnv(t *testing.T) *env {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	data := t.TempDir()
+	// A short socket path: Unix sockets have a small limit.
+	sockDir, err := os.MkdirTemp("", "vct")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(sockDir) })
+	data = sockDir
+	t.Setenv("VICENT_DATA_DIR", data)
+	t.Setenv("GIT_AUTHOR_NAME", "Test")
+	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
+	t.Setenv("GIT_COMMITTER_NAME", "Test")
+	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
+	bin := t.TempDir()
+	build(t, "github.com/saltbe-dev/vicent/cmd/vicent", filepath.Join(bin, "vicent"))
+	build(t, "github.com/saltbe-dev/vicent/internal/api/testdata/fakeclaude", filepath.Join(bin, "claude"))
+
+	st, err := state.Open(paths.State(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := events.New()
+	runner := &agent.Runner{Bin: filepath.Join(bin, "claude"), Self: filepath.Join(bin, "vicent"), RunsDir: paths.Runs(data)}
+	srv := api.New(st, hub, runner, bytes.Repeat([]byte{7}, 32), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv.Port = 7633
+	ln, err := net.Listen("unix", paths.Socket(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := &http.Server{Handler: srv.Control()}
+	go hs.Serve(ln)
+	t.Cleanup(func() { hs.Close(); srv.Close() })
+	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", paths.Socket(data))
+	}}}
+	work := t.TempDir()
+	work, _ = filepath.EvalSymlinks(work)
+	return &env{t: t, srv: srv, hub: hub, client: client, work: work, data: data}
+}
+
+func (e *env) do(method, path string, body any, out any) int {
+	e.t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		r = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, "http://vicent"+path, r)
+	resp, err := e.client.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if out != nil {
+		if err := json.Unmarshal(b, out); err != nil {
+			e.t.Fatalf("%s %s: %v: %s", method, path, err, b)
+		}
+	}
+	if resp.StatusCode >= 300 && out == nil {
+		e.t.Logf("%s %s: %d %s", method, path, resp.StatusCode, b)
+	}
+	return resp.StatusCode
+}
+
+// newProject makes a template project whose dev server is a no-op.
+func (e *env) newProject() state.Project {
+	e.t.Helper()
+	if c := e.do("POST", "/api/folders", map[string]string{"path": e.work}, nil); c != 200 {
+		e.t.Fatalf("allow folder: %d", c)
+	}
+	var p state.Project
+	if c := e.do("POST", "/api/projects", map[string]string{"name": "Todo", "dir": filepath.Join(e.work, "todo")}, &p); c != 201 {
+		e.t.Fatalf("new project: %d", c)
+	}
+	cfg, err := project.Load(p.Dir)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	cfg.Dev.Command = []string{"go", "version"}
+	if err := project.Save(p.Dir, cfg); err != nil {
+		e.t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Join(p.Dir, "node_modules"), 0o755)
+	if _, err := gitx.Commit(context.Background(), p.Dir, "test setup", ""); err != nil {
+		e.t.Fatal(err)
+	}
+	return p
+}
+
+// ask sends a request and waits for its run to end.
+func (e *env) ask(id string, body map[string]any) map[string]any {
+	e.t.Helper()
+	c, done := e.hub.Subscribe()
+	defer done()
+	if code := e.do("POST", "/api/projects/"+id+"/ask", body, nil); code != 202 {
+		e.t.Fatalf("ask: %d", code)
+	}
+	deadline := time.After(30 * time.Second)
+	for {
+		select {
+		case b := <-c:
+			var ev struct {
+				Type string         `json:"type"`
+				Data map[string]any `json:"data"`
+			}
+			json.Unmarshal(b, &ev)
+			if ev.Type == "run" && ev.Data["state"] != "running" {
+				return ev.Data
+			}
+		case <-deadline:
+			e.t.Fatal("the run did not end")
+		}
+	}
+}
+
+func (e *env) history(id string) []gitx.Entry {
+	var h struct {
+		History []gitx.Entry `json:"history"`
+	}
+	e.do("GET", "/api/projects/"+id+"/history", nil, &h)
+	return h.History
+}
+
+func TestAskCommitsAndUndoes(t *testing.T) {
+	e := newEnv(t)
+	p := e.newProject()
+	btn := filepath.Join(p.Dir, "src/components/Button.tsx")
+
+	end := e.ask(p.ID, map[string]any{"text": "make the buttons rounded"})
+	if end["state"] != "done" || end["commit"] == nil {
+		t.Fatalf("run: %v", end)
+	}
+	if b, _ := os.ReadFile(btn); !strings.Contains(string(b), "rounded-full") {
+		t.Fatal("the agent's edit is not there")
+	}
+	h := e.history(p.ID)
+	if h[0].Subject != "vicent: make the buttons rounded" || h[0].Commit != end["commit"] {
+		t.Fatalf("history: %+v", h[0])
+	}
+	// The conversation goes on in the next request.
+	if got, _ := e.srv.Store.Project(p.ID); got.Session != "fake-session" {
+		t.Errorf("session not kept: %q", got.Session)
+	}
+
+	var undo struct {
+		Commit string `json:"commit"`
+	}
+	if c := e.do("POST", "/api/projects/"+p.ID+"/undo", map[string]string{"commit": h[0].Commit}, &undo); c != 200 {
+		t.Fatalf("undo: %d", c)
+	}
+	if b, _ := os.ReadFile(btn); strings.Contains(string(b), "rounded-full") {
+		t.Fatal("undo did not restore the file")
+	}
+	h = e.history(p.ID)
+	if !strings.HasPrefix(h[0].Subject, "vicent: Undo “make the buttons rounded”") || !h[1].Undone {
+		t.Fatalf("after undo: %+v %+v", h[0], h[1])
+	}
+	// Undoing the undo brings it back.
+	e.do("POST", "/api/projects/"+p.ID+"/undo", map[string]string{"commit": h[0].Commit}, &undo)
+	if b, _ := os.ReadFile(btn); !strings.Contains(string(b), "rounded-full") {
+		t.Fatal("redo did not bring the change back")
+	}
+	h = e.history(p.ID)
+	if !strings.HasPrefix(h[0].Subject, "vicent: Redo") || h[2].Undone {
+		t.Fatalf("after redo: %+v / %+v", h[0], h[2])
+	}
+}
+
+func TestPickPrompt(t *testing.T) {
+	e := newEnv(t)
+	p := e.newProject()
+	pick := map[string]any{
+		"kind": "select",
+		"el": map[string]any{
+			"tag":  "button",
+			"text": "Get started",
+			"html": `<button data-vicent-src="src/components/Button.tsx:9:5" class="rounded px-4">Get started</button>`,
+		},
+		"page": "/frames/home",
+	}
+	end := e.ask(p.ID, map[string]any{"frame": "home", "pick": pick, "text": "more rounded in every screen"})
+	if end["state"] != "done" {
+		t.Fatalf("run: %v", end)
+	}
+	var chat struct {
+		Messages []agent.Message `json:"messages"`
+	}
+	e.do("GET", "/api/projects/"+p.ID+"/chat", nil, &chat)
+	last := chat.Messages[len(chat.Messages)-1]
+	for _, want := range []string{`frame "Home" (home, 390×844, page /frames/home)`, "- source: src/components/Button.tsx:9:5", "Change: more rounded in every screen"} {
+		if !strings.Contains(last.Text, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, last.Text)
+		}
+	}
+	if strings.Contains(last.Text, "data-vicent-src") {
+		t.Error("the attribute should be shown as the source line only")
+	}
+	if h := e.history(p.ID); h[0].Subject != `vicent: button “Get started”: more rounded in every screen (Home)` {
+		t.Errorf("title: %q", h[0].Subject)
+	}
+	// A pick for a frame that does not exist is refused.
+	if c := e.do("POST", "/api/projects/"+p.ID+"/ask", map[string]any{"frame": "nope", "pick": pick, "text": "x"}, nil); c != 404 {
+		t.Errorf("unknown frame: %d", c)
+	}
+}
+
+func TestAgentAddsFrameThroughMCP(t *testing.T) {
+	e := newEnv(t)
+	p := e.newProject()
+	before := len(e.history(p.ID))
+	end := e.ask(p.ID, map[string]any{"text": "add frame for signing in"})
+	if end["state"] != "done" {
+		t.Fatalf("run: %v", end)
+	}
+	cfg, err := project.Load(p.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := cfg.Find("login"); i < 0 || cfg.Frames[i].Width != 390 || cfg.Frames[i].Path != "/frames/login" || cfg.Frames[i].X == 0 {
+		t.Fatalf("frames: %+v", cfg.Frames)
+	}
+	if _, err := os.Stat(filepath.Join(p.Dir, "src/frames/login.tsx")); err != nil {
+		t.Fatal("no page for the new frame")
+	}
+	// One change for the whole request, the frame included.
+	if h := e.history(p.ID); len(h) != before+1 {
+		t.Fatalf("history grew by %d", len(h)-before)
+	}
+}
+
+func TestFramesFromUI(t *testing.T) {
+	e := newEnv(t)
+	p := e.newProject()
+	if c := e.do("POST", "/api/projects/"+p.ID+"/frames", map[string]any{"id": "deck-1", "name": "Intro", "preset": "slide"}, nil); c != 200 {
+		t.Fatalf("add: %d", c)
+	}
+	if c := e.do("PATCH", "/api/projects/"+p.ID+"/frames/deck-1", map[string]any{"x": 2000, "y": 40}, nil); c != 200 {
+		t.Fatalf("move: %d", c)
+	}
+	h := e.history(p.ID)
+	if h[0].Subject != "vicent: Move frame “Intro”" || h[1].Subject != "vicent: Add frame “Intro”" {
+		t.Fatalf("history: %q %q", h[0].Subject, h[1].Subject)
+	}
+	for _, bad := range []map[string]any{{"id": "Bad Id", "name": "x"}, {"id": "ok", "name": "x", "width": 50}, {"id": "ok2", "name": "x", "path": "//evil.com"}} {
+		if c := e.do("POST", "/api/projects/"+p.ID+"/frames", bad, nil); c != 400 {
+			t.Errorf("%v: %d", bad, c)
+		}
+	}
+	if c := e.do("POST", "/api/projects/"+p.ID+"/frames", map[string]any{"id": "deck-1", "name": "Again"}, nil); c != 409 {
+		t.Errorf("duplicate: %d", c)
+	}
+	if c := e.do("DELETE", "/api/projects/"+p.ID+"/frames/deck-1", nil, nil); c != 200 {
+		t.Errorf("remove: %d", c)
+	}
+}
+
+func TestTamperedGitStopsGit(t *testing.T) {
+	e := newEnv(t)
+	p := e.newProject()
+	end := e.ask(p.ID, map[string]any{"text": "TAMPER and make it rounded"})
+	if end["state"] != "error" || !strings.Contains(end["error"].(string), ".git") {
+		t.Fatalf("run: %v", end)
+	}
+	if c := e.do("POST", "/api/projects/"+p.ID+"/ask", map[string]any{"text": "anything"}, nil); c != http.StatusLocked {
+		t.Fatalf("ask after tampering: %d", c)
+	}
+	if c := e.do("GET", "/api/projects/"+p.ID+"/history", nil, nil); c != http.StatusLocked {
+		t.Fatalf("history after tampering: %d", c)
+	}
+	// A person checked it and trusts it again.
+	e.do("POST", "/api/projects/"+p.ID+"/trust", nil, nil)
+	if c := e.do("GET", "/api/projects/"+p.ID+"/history", nil, nil); c != 200 {
+		t.Fatalf("history after trust: %d", c)
+	}
+}
+
+func TestCancelAndErrors(t *testing.T) {
+	e := newEnv(t)
+	p := e.newProject()
+	c, done := e.hub.Subscribe()
+	defer done()
+	if code := e.do("POST", "/api/projects/"+p.ID+"/ask", map[string]any{"text": "SLEEP"}, nil); code != 202 {
+		t.Fatal(code)
+	}
+	if code := e.do("POST", "/api/projects/"+p.ID+"/ask", map[string]any{"text": "another"}, nil); code != 409 {
+		t.Errorf("second request while running: %d", code)
+	}
+	if code := e.do("POST", "/api/projects/"+p.ID+"/frames", map[string]any{"id": "x", "name": "x"}, nil); code != 409 {
+		t.Errorf("frame change while running: %d", code)
+	}
+	time.Sleep(300 * time.Millisecond)
+	e.do("POST", "/api/projects/"+p.ID+"/cancel", nil, nil)
+	deadline := time.After(15 * time.Second)
+wait:
+	for {
+		select {
+		case b := <-c:
+			var ev struct {
+				Type string         `json:"type"`
+				Data map[string]any `json:"data"`
+			}
+			json.Unmarshal(b, &ev)
+			if ev.Type == "run" && ev.Data["state"] != "running" {
+				if ev.Data["state"] != "cancelled" {
+					t.Fatalf("after cancel: %v", ev.Data)
+				}
+				break wait
+			}
+		case <-deadline:
+			t.Fatal("cancel did not end the run")
+		}
+	}
+	end := e.ask(p.ID, map[string]any{"text": "FAIL please"})
+	if end["state"] != "error" || end["error"] != "it failed" {
+		t.Fatalf("failed run: %v", end)
+	}
+}
+
+func TestFolderRule(t *testing.T) {
+	e := newEnv(t)
+	outside := t.TempDir()
+	if c := e.do("POST", "/api/projects", map[string]string{"name": "X", "dir": filepath.Join(outside, "x")}, nil); c != 403 {
+		t.Fatalf("project outside allowed folders: %d", c)
+	}
+	p := e.newProject()
+	// A symbolic link inside an allowed folder that points outside is refused.
+	link := filepath.Join(e.work, "link")
+	os.Symlink(outside, link)
+	if c := e.do("POST", "/api/projects", map[string]string{"name": "Y", "dir": filepath.Join(link, "y")}, nil); c != 403 {
+		t.Fatalf("project through a link: %d", c)
+	}
+	// Taking the folder off the list closes its projects.
+	e.do("DELETE", "/api/folders", map[string]string{"path": e.work}, nil)
+	if c := e.do("GET", "/api/projects/"+p.ID, nil, nil); c != 403 {
+		t.Fatalf("project after its folder was removed: %d", c)
+	}
+	if c := e.do("POST", "/api/folders", map[string]string{"path": "/"}, nil); c != 400 {
+		t.Errorf("allowing /: %d", c)
+	}
+}
+
+func TestWebAuth(t *testing.T) {
+	e := newEnv(t)
+	h := e.srv.Web()
+	req := func(method, path, origin, cookie, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "http://127.0.0.1:7633"+path, strings.NewReader(body))
+		r.Host = "127.0.0.1:7633"
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		if cookie != "" {
+			r.Header.Set("Cookie", cookie)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := req("GET", "/api/projects", "", "", ""); w.Code != 401 {
+		t.Errorf("no cookie: %d", w.Code)
+	}
+	ui := "http://127.0.0.1:7633"
+	if w := req("POST", "/api/auth", ui, "", `{"token":"nope"}`); w.Code != 401 {
+		t.Errorf("bad token: %d", w.Code)
+	}
+	w := req("POST", "/api/auth", ui, "", `{"token":"`+e.srv.SignInToken()+`"}`)
+	if w.Code != 200 {
+		t.Fatalf("sign in: %d", w.Code)
+	}
+	ck := w.Result().Cookies()[0]
+	if !ck.HttpOnly || ck.SameSite != http.SameSiteStrictMode {
+		t.Error("cookie must be HttpOnly and SameSite=Strict")
+	}
+	cookie := ck.Name + "=" + ck.Value
+	if w := req("GET", "/api/projects", "", cookie, ""); w.Code != 200 {
+		t.Errorf("signed in: %d", w.Code)
+	}
+	// A preview's page (another port of the same host) gets the cookie
+	// too, but not past the origin check.
+	if w := req("POST", "/api/folders", "http://127.0.0.1:41000", cookie, `{"path":"/tmp"}`); w.Code != 403 {
+		t.Errorf("cross-origin post: %d", w.Code)
+	}
+	if w := req("POST", "/api/folders", "", cookie, `{"path":"/tmp"}`); w.Code != 403 {
+		t.Errorf("post without origin: %d", w.Code)
+	}
+	r := httptest.NewRequest("GET", "http://evil.example:7633/api/projects", nil)
+	r.Header.Set("Cookie", cookie)
+	rw := httptest.NewRecorder()
+	h.ServeHTTP(rw, r)
+	if rw.Code != 403 {
+		t.Errorf("foreign host: %d", rw.Code)
+	}
+}

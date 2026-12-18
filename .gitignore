@@ -1,0 +1,4 @@
+node_modules/
+/vicent
+/dist/
+*.log

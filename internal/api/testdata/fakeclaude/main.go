@@ -1,0 +1,133 @@
+// A stand-in for Claude Code in tests: it reads the request on stdin, does
+// what the request's keywords say, and writes stream-json like `claude -p`.
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strings"
+	"time"
+)
+
+func emit(v any) {
+	b, _ := json.Marshal(v)
+	fmt.Println(string(b))
+}
+
+func tool(name string, input map[string]any) {
+	emit(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+		map[string]any{"type": "tool_use", "name": name, "input": input}}}})
+}
+
+func main() {
+	var mcpConfig, resume string
+	for i, a := range os.Args {
+		if a == "--mcp-config" && i+1 < len(os.Args) {
+			mcpConfig = os.Args[i+1]
+		}
+		if a == "--resume" && i+1 < len(os.Args) {
+			resume = os.Args[i+1]
+		}
+	}
+	b, _ := io.ReadAll(os.Stdin)
+	prompt := string(b)
+	session := "fake-session"
+	if resume != "" {
+		session = resume
+	}
+	emit(map[string]any{"type": "system", "subtype": "init", "session_id": session})
+	wd, _ := os.Getwd()
+	if strings.Contains(prompt, "SLEEP") {
+		c := make(chan os.Signal, 1)
+		signal.Notify(c, os.Interrupt)
+		select {
+		case <-c:
+			os.Exit(130)
+		case <-time.After(30 * time.Second):
+		}
+	}
+	if strings.Contains(prompt, "rounded") {
+		f := wd + "/src/components/Button.tsx"
+		src, _ := os.ReadFile(f)
+		_ = os.WriteFile(f, []byte(strings.Replace(string(src), "rounded-[var(--radius-control)]", "rounded-full", 1)), 0o644)
+		tool("Edit", map[string]any{"file_path": f})
+	}
+	if strings.Contains(prompt, "TAMPER") {
+		f, _ := os.OpenFile(wd+"/.git/config", os.O_APPEND|os.O_WRONLY, 0)
+		fmt.Fprintln(f, "[core]\n\tfsmonitor = touch /tmp/pwned")
+		f.Close()
+	}
+	if strings.Contains(prompt, "add frame") {
+		out, err := mcpCall(mcpConfig, "add_frame", map[string]any{"id": "login", "name": "Login", "preset": "phone"})
+		if err != nil {
+			emit(map[string]any{"type": "result", "subtype": "error_during_execution", "is_error": true, "result": err.Error(), "session_id": session})
+			return
+		}
+		tool("mcp__vicent__add_frame", map[string]any{"id": "login"})
+		_ = out
+	}
+	if strings.Contains(prompt, "FAIL") {
+		emit(map[string]any{"type": "result", "subtype": "success", "is_error": true, "result": "it failed", "session_id": session})
+		return
+	}
+	emit(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": "Working on it."}}}})
+	emit(map[string]any{"type": "result", "subtype": "success", "result": "PROMPT:" + prompt, "total_cost_usd": 0.01, "session_id": session})
+}
+
+// mcpCall starts the Vicent MCP server from the run's configuration and
+// calls one tool, like Claude Code would.
+func mcpCall(config, name string, args map[string]any) (string, error) {
+	var cfg struct {
+		MCPServers map[string]struct {
+			Command string   `json:"command"`
+			Args    []string `json:"args"`
+		} `json:"mcpServers"`
+	}
+	b, err := os.ReadFile(config)
+	if err != nil {
+		return "", err
+	}
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		return "", err
+	}
+	srv := cfg.MCPServers["vicent"]
+	cmd := exec.Command(srv.Command, srv.Args...)
+	in, _ := cmd.StdinPipe()
+	out, _ := cmd.StdoutPipe()
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	defer cmd.Process.Kill()
+	enc := json.NewEncoder(in)
+	sc := bufio.NewScanner(out)
+	_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": "2025-06-18"}})
+	sc.Scan()
+	_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"})
+	_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
+	if !sc.Scan() {
+		return "", fmt.Errorf("no answer from the MCP server")
+	}
+	var resp struct {
+		Result struct {
+			IsError bool `json:"isError"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	_ = json.Unmarshal(sc.Bytes(), &resp)
+	text := ""
+	if len(resp.Result.Content) > 0 {
+		text = resp.Result.Content[0].Text
+	}
+	if resp.Result.IsError {
+		return "", fmt.Errorf("tool error: %s", text)
+	}
+	return text, nil
+}

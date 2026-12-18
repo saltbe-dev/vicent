@@ -1,0 +1,216 @@
+// Package mcpserver is the Vicent MCP server the agent gets in every run
+// (`vicent mcp stdio --project ID`). It speaks MCP on stdin and stdout and
+// asks the daemon, over its owner-only socket, to do the work.
+package mcpserver
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// Version is reported to the client.
+var Version = "0.1.0-dev"
+
+// Server answers one client.
+type Server struct {
+	Project string
+	// Socket is the daemon's control socket.
+	Socket string
+	client *http.Client
+}
+
+type rpcReq struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type rpcErr struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type rpcResp struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  any             `json:"result,omitempty"`
+	Error   *rpcErr         `json:"error,omitempty"`
+}
+
+// Serve reads requests from in and writes answers to out until in ends.
+func (s *Server) Serve(in io.Reader, out io.Writer) error {
+	s.client = &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", s.Socket)
+		}},
+	}
+	sc := bufio.NewScanner(in)
+	sc.Buffer(make([]byte, 1<<20), 8<<20)
+	enc := json.NewEncoder(out)
+	for sc.Scan() {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var req rpcReq
+		if err := json.Unmarshal(line, &req); err != nil {
+			_ = enc.Encode(rpcResp{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcErr{-32700, "parse error"}})
+			continue
+		}
+		if len(req.ID) == 0 {
+			continue // a notification
+		}
+		res, e := s.handle(req)
+		resp := rpcResp{JSONRPC: "2.0", ID: req.ID, Result: res, Error: e}
+		if err := enc.Encode(resp); err != nil {
+			return err
+		}
+	}
+	return sc.Err()
+}
+
+func (s *Server) handle(req rpcReq) (any, *rpcErr) {
+	switch req.Method {
+	case "initialize":
+		var p struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		v := p.ProtocolVersion
+		if v == "" {
+			v = "2025-06-18"
+		}
+		return map[string]any{
+			"protocolVersion": v,
+			"capabilities":    map[string]any{"tools": map[string]any{}},
+			"serverInfo":      map[string]any{"name": "vicent", "version": Version},
+			"instructions":    "Vicent's design tools: the frames of this project on Vicent's canvas.",
+		}, nil
+	case "ping":
+		return map[string]any{}, nil
+	case "tools/list":
+		return map[string]any{"tools": tools}, nil
+	case "tools/call":
+		var p struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return nil, &rpcErr{-32602, "bad params"}
+		}
+		text, err := s.call(p.Name, p.Arguments)
+		if err != nil {
+			return map[string]any{"content": []any{map[string]any{"type": "text", "text": err.Error()}}, "isError": true}, nil
+		}
+		return map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}}, nil
+	}
+	return nil, &rpcErr{-32601, "method not found: " + req.Method}
+}
+
+func obj(props map[string]any, required ...string) map[string]any {
+	o := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+	if len(required) > 0 {
+		o["required"] = required
+	}
+	return o
+}
+
+var (
+	idProp     = map[string]any{"type": "string", "description": "Frame id: lowercase letters, digits and dashes (e.g. sign-in)."}
+	nameProp   = map[string]any{"type": "string", "description": "Name shown on the canvas."}
+	presetProp = map[string]any{"type": "string", "enum": []string{"phone", "tablet", "desktop", "slide", "post", "story"}, "description": "Size: phone 390×844, tablet 834×1194, desktop 1440×900, slide 1920×1080, post 1080×1080, story 1080×1920."}
+	intProp    = func(d string) map[string]any { return map[string]any{"type": "integer", "description": d} }
+	pathProp   = map[string]any{"type": "string", "description": "Page shown, starting with /. Default for this project's template: /frames/<id>."}
+)
+
+var tools = []map[string]any{
+	{
+		"name":        "list_frames",
+		"description": "List the frames on the canvas (id, name, page path, size, position) and the size presets.",
+		"inputSchema": obj(map[string]any{}),
+	},
+	{
+		"name":        "add_frame",
+		"description": "Add a frame to the canvas. In a project made from Vicent's template this also creates its page, src/frames/<id>.tsx, with a placeholder: write its content afterwards.",
+		"inputSchema": obj(map[string]any{"id": idProp, "name": nameProp, "preset": presetProp, "width": intProp("Width in CSS pixels, instead of a preset."), "height": intProp("Height in CSS pixels, instead of a preset."), "path": pathProp}, "id", "name"),
+	},
+	{
+		"name":        "update_frame",
+		"description": "Change a frame: name, size, page path or position on the canvas.",
+		"inputSchema": obj(map[string]any{"id": idProp, "name": nameProp, "preset": presetProp, "width": intProp("Width."), "height": intProp("Height."), "path": pathProp, "x": intProp("Canvas x."), "y": intProp("Canvas y.")}, "id"),
+	},
+	{
+		"name":        "remove_frame",
+		"description": "Remove a frame from the canvas. Its page file stays; delete it yourself if it is no longer used.",
+		"inputSchema": obj(map[string]any{"id": idProp}, "id"),
+	},
+}
+
+func (s *Server) call(name string, args json.RawMessage) (string, error) {
+	var a map[string]any
+	if len(args) > 0 {
+		if err := json.Unmarshal(args, &a); err != nil {
+			return "", fmt.Errorf("bad arguments")
+		}
+	}
+	id, _ := a["id"].(string)
+	base := "/api/projects/" + s.Project + "/frames"
+	switch name {
+	case "list_frames":
+		return s.do(http.MethodGet, base, nil)
+	case "add_frame":
+		return s.do(http.MethodPost, base+"?by=agent", a)
+	case "update_frame":
+		if id == "" {
+			return "", fmt.Errorf("id is required")
+		}
+		delete(a, "id")
+		return s.do(http.MethodPatch, base+"/"+id+"?by=agent", a)
+	case "remove_frame":
+		if id == "" {
+			return "", fmt.Errorf("id is required")
+		}
+		return s.do(http.MethodDelete, base+"/"+id+"?by=agent", nil)
+	}
+	return "", fmt.Errorf("unknown tool %s", name)
+}
+
+func (s *Server) do(method, path string, body any) (string, error) {
+	var r io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		r = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, "http://vicent"+path, r)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("Vicent is not running: %v", err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode >= 300 {
+		var e struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(b, &e) == nil && e.Error != "" {
+			return "", fmt.Errorf("%s", e.Error)
+		}
+		return "", fmt.Errorf("%s", strings.TrimSpace(string(b)))
+	}
+	return string(b), nil
+}

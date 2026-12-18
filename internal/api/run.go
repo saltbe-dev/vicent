@@ -1,0 +1,301 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/saltbe-dev/vicent/internal/agent"
+	"github.com/saltbe-dev/vicent/internal/events"
+	"github.com/saltbe-dev/vicent/internal/gitx"
+	"github.com/saltbe-dev/vicent/internal/project"
+	"github.com/saltbe-dev/vicent/internal/state"
+)
+
+// run is an agent's run in progress.
+type run struct {
+	id      string
+	title   string
+	started time.Time
+	cancel  context.CancelFunc
+}
+
+type runView struct {
+	ID      string    `json:"id"`
+	Title   string    `json:"title"`
+	Started time.Time `json:"started"`
+}
+
+func (r *run) view() runView { return runView{ID: r.id, Title: r.title, Started: r.started} }
+
+// RunTimeout bounds one request.
+var RunTimeout = 20 * time.Minute
+
+type askInput struct {
+	Text  string      `json:"text"`
+	Frame string      `json:"frame,omitempty"`
+	Pick  *agent.Pick `json:"pick,omitempty"`
+}
+
+// ask starts the agent on a request: a pick in a frame and a note, or a
+// message in the chat.
+func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
+	p, err := s.project(r.PathValue("id"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	var in askInput
+	if err := readJSON(r, &in); err != nil {
+		s.fail(w, err)
+		return
+	}
+	prompt, title, err := buildRequest(p, in)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if err := gitOK(p); err != nil {
+		s.fail(w, err)
+		return
+	}
+	l, err := s.open(p)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), RunTimeout)
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	rn := &run{id: hex.EncodeToString(b), title: title, started: time.Now().UTC(), cancel: cancel}
+	l.mu.Lock()
+	if l.run != nil {
+		l.mu.Unlock()
+		cancel()
+		s.fail(w, errBusy)
+		return
+	}
+	l.run = rn
+	l.mu.Unlock()
+	user := agent.Message{Kind: "user", Text: displayText(in, title), At: time.Now().UTC()}
+	l.addMessage(user)
+	s.Hub.Publish(events.Event{Type: "message", Project: p.ID, Data: user})
+	s.Hub.Publish(events.Event{Type: "run", Project: p.ID, Data: map[string]any{"state": "running", "run": rn.view()}})
+	go s.execute(ctx, l, p, rn, prompt)
+	writeJSON(w, http.StatusAccepted, rn.view())
+}
+
+func displayText(in askInput, title string) string {
+	if in.Pick == nil {
+		return strings.TrimSpace(in.Text)
+	}
+	return title
+}
+
+// buildRequest turns the input into the agent's prompt and the change's
+// title (the commit's subject).
+func buildRequest(p state.Project, in askInput) (string, string, error) {
+	text := strings.TrimSpace(in.Text)
+	if len(text) > 8000 {
+		return "", "", errors.New("the request is too long (at most 8000 characters)")
+	}
+	if in.Pick == nil {
+		if text == "" {
+			return "", "", errors.New("say what to change")
+		}
+		return text, text, nil
+	}
+	pk := *in.Pick
+	if err := pk.Clean(); err != nil {
+		return "", "", err
+	}
+	cfg, err := project.Load(p.Dir)
+	if err != nil {
+		return "", "", err
+	}
+	i := cfg.Find(in.Frame)
+	if i < 0 {
+		return "", "", project.ErrNoFrame
+	}
+	f := cfg.Frames[i]
+	if pk.Kind == "select" && text == "" {
+		return "", "", errors.New("say what should change")
+	}
+	title := text
+	if pk.Kind == "move" {
+		title = "Move " + label(pk.El) + " " + pk.Where + " " + label(*pk.Target)
+		if text != "" {
+			title += ": " + text
+		}
+	} else {
+		title = label(pk.El) + ": " + text
+	}
+	title += " (" + f.Name + ")"
+	return agent.PickPrompt(pk, agent.FrameInfo{ID: f.ID, Name: f.Name, Width: f.Width, Height: f.Height}, text), title, nil
+}
+
+func label(e agent.Element) string {
+	if e.Text != "" {
+		t := []rune(e.Text)
+		if len(t) > 24 {
+			t = append(t[:23], '…')
+		}
+		return e.Tag + " “" + string(t) + "”"
+	}
+	return e.Tag
+}
+
+func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run, prompt string) {
+	defer rn.cancel()
+	emit := func(m agent.Message) {
+		l.addMessage(m)
+		s.Hub.Publish(events.Event{Type: "message", Project: p.ID, Data: m})
+	}
+	end := func(state string, commit string, err error) {
+		l.mu.Lock()
+		l.run = nil
+		l.mu.Unlock()
+		data := map[string]any{"state": state, "run": rn.view()}
+		if commit != "" {
+			data["commit"] = commit
+		}
+		if err != nil {
+			data["error"] = err.Error()
+			emit(agent.Message{Kind: "error", Text: err.Error(), At: time.Now().UTC()})
+		}
+		s.Hub.Publish(events.Event{Type: "run", Project: p.ID, Data: data})
+		s.Hub.Publish(events.Event{Type: "history", Project: p.ID})
+	}
+	unlock := lockProject(p.ID)
+	// Changes made outside Vicent (an editor) become their own step first,
+	// so this request's undo undoes only this request.
+	if dirty, err := gitx.Dirty(ctx, p.Dir); err == nil && dirty {
+		if _, err := gitx.Commit(ctx, p.Dir, "Changes made outside Vicent", ""); err != nil {
+			unlock()
+			end("error", "", err)
+			return
+		}
+	}
+	unlock()
+	cur, _ := s.Store.Project(p.ID)
+	res, err := s.Runner.Run(ctx, agent.Request{ProjectID: p.ID, Dir: p.Dir, Prompt: prompt, Session: cur.Session}, emit)
+	if res.Session != "" {
+		_ = s.Store.SetSession(p.ID, res.Session)
+	}
+	unlock = lockProject(p.ID)
+	defer unlock()
+	// Whatever happened, what the agent wrote is kept as one step (an
+	// interrupted request can be undone like any other), unless .git
+	// changed: then git does not run at all.
+	if gerr := gitOK(p); gerr != nil {
+		end("error", "", gerr)
+		return
+	}
+	title := rn.title
+	if err != nil {
+		title += " (stopped)"
+	}
+	commit, cerr := gitx.Commit(context.Background(), p.Dir, title, "Request:\n"+prompt)
+	switch {
+	case errors.Is(err, context.Canceled):
+		end("cancelled", commit, nil)
+	case errors.Is(err, context.DeadlineExceeded):
+		end("error", commit, errors.New("the request took too long and was stopped"))
+	case err != nil:
+		end("error", commit, err)
+	case cerr != nil:
+		end("error", "", cerr)
+	default:
+		text := strings.TrimSpace(res.Text)
+		if commit == "" {
+			text = strings.TrimSpace(text + "\n\n(No files changed.)")
+		}
+		emit(agent.Message{Kind: "done", Text: text, At: time.Now().UTC()})
+		end("done", commit, nil)
+	}
+}
+
+func (s *Server) cancel(w http.ResponseWriter, r *http.Request) {
+	l := s.liveOf(r.PathValue("id"))
+	if l != nil {
+		l.mu.Lock()
+		if l.run != nil {
+			l.run.cancel()
+		}
+		l.mu.Unlock()
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) getChat(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.project(r.PathValue("id")); err != nil {
+		s.fail(w, err)
+		return
+	}
+	out := map[string]any{"messages": []agent.Message{}}
+	if l := s.liveOf(r.PathValue("id")); l != nil {
+		l.mu.Lock()
+		out["messages"] = append([]agent.Message{}, l.chat...)
+		if l.run != nil {
+			out["run"] = l.run.view()
+		}
+		l.mu.Unlock()
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) history(w http.ResponseWriter, r *http.Request) {
+	p, err := s.project(r.PathValue("id"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if err := gitOK(p); err != nil {
+		s.fail(w, err)
+		return
+	}
+	list, err := gitx.Log(r.Context(), p.Dir, 100)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"history": list})
+}
+
+// undo reverts one change with a new commit.
+func (s *Server) undo(w http.ResponseWriter, r *http.Request) {
+	p, err := s.project(r.PathValue("id"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	var in struct {
+		Commit string `json:"commit"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if s.running(p.ID) {
+		s.fail(w, errBusy)
+		return
+	}
+	if err := gitOK(p); err != nil {
+		s.fail(w, err)
+		return
+	}
+	unlock := lockProject(p.ID)
+	defer unlock()
+	c, err := gitx.Revert(r.Context(), p.Dir, in.Commit)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.Hub.Publish(events.Event{Type: "history", Project: p.ID})
+	s.publishFrames(p.ID, p.Dir)
+	writeJSON(w, http.StatusOK, map[string]string{"commit": c})
+}
