@@ -51,7 +51,9 @@ move it; or ask in the chat. Every request, frame change and undo is its own git
 the project, listed in **History**, where each can be undone (`Ctrl+Z` undoes the last).
 **Library** holds the project's design tokens (`tokens.json`, in the Design Tokens format):
 colors, radii and fonts that every frame uses, as CSS variables and Tailwind classes;
-change one there, or ask the agent, and every screen follows.
+change one there, or ask the agent, and every screen follows. It also lists the shared
+components in `src/components` and the frames that use each; select an element and choose
+**Make a component** to turn it into one.
 
 ## Develop
 

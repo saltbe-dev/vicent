@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, listen, type DevStatus, type Frame, type HistoryEntry, type Message, type ProjectView as PV, type RunInfo, type Token } from "../lib/api";
+import { api, listen, type DevStatus, type Frame, type HistoryEntry, type Message, type ProjectView as PV, type RunInfo, type Token, type Component } from "../lib/api";
 import { pickCommand, readPick, type PickCommand, type PickMessage } from "../lib/pick";
 import { lastUndoable } from "../lib/history";
 import { go } from "../App";
@@ -26,6 +26,8 @@ export function ProjectView({ id }: { id: string }) {
   const [waiting, setWaiting] = useState<string | null>(null); // a move sent to this frame
   const [tab, setTab] = useState<"chat" | "history" | "library">("chat");
   const [tokens, setTokens] = useState<Token[]>([]);
+  const [components, setComponents] = useState<Component[]>([]);
+  const [highlight, setHighlight] = useState<string[]>([]);
   const [panel, setPanel] = useState(true);
   const [adding, setAdding] = useState(false);
   const [zoom, setZoom] = useState(0.5);
@@ -38,6 +40,8 @@ export function ProjectView({ id }: { id: string }) {
   const fail = (e: unknown) => setError((e as Error).message);
   const loadHistory = useCallback(() => {
     api.history(id).then((r) => setHistory(r.history), fail);
+    // Every change is a commit: the components may have changed too.
+    api.components(id).then((r) => setComponents(r.components), () => {});
   }, [id]);
 
   useEffect(() => {
@@ -270,6 +274,7 @@ export function ProjectView({ id }: { id: string }) {
             ready={ready}
             frameEls={frameEls}
             selected={pick?.frame ?? waiting ?? undefined}
+            highlight={highlight}
             onFrameLoad={onFrameLoad}
             onMoveFrame={onMoveFrame}
             onFrameMenu={onFrameMenu}
@@ -318,6 +323,9 @@ export function ProjectView({ id }: { id: string }) {
           ) : (
             <Library
               tokens={tokens}
+              components={components}
+              frames={frames}
+              onHighlight={setHighlight}
               busy={!!run}
               onSet={(path, value) =>
                 api.setToken(id, path, value).then(

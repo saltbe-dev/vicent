@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/saltbe-dev/vicent/internal/events"
+	"github.com/saltbe-dev/vicent/internal/project"
 	"github.com/saltbe-dev/vicent/internal/tokens"
 )
 
@@ -83,4 +84,28 @@ func (s *Server) publishTokens(id, dir string) {
 		list = []tokens.Token{}
 	}
 	s.Hub.Publish(events.Event{Type: "tokens", Project: id, Data: list})
+}
+
+// listComponents lists the project's shared components and the frames
+// that use each.
+func (s *Server) listComponents(w http.ResponseWriter, r *http.Request) {
+	p, err := s.project(r.PathValue("id"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	cfg, err := project.Load(p.Dir)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	list, err := project.Components(p.Dir, cfg)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if list == nil {
+		list = []project.Component{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"components": list})
 }

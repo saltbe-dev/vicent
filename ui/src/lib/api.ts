@@ -71,6 +71,12 @@ export interface Token {
   description?: string;
 }
 
+export interface Component {
+  name: string;
+  file: string;
+  frames: string[];
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -125,6 +131,7 @@ export const api = {
   history: (id: string) => call<{ history: HistoryEntry[] }>("GET", `/api/projects/${id}/history`),
   tokens: (id: string) => call<{ tokens: Token[] }>("GET", `/api/projects/${id}/tokens`),
   setToken: (id: string, path: string, value: string) => call<Token>("PATCH", `/api/projects/${id}/tokens`, { path, value }),
+  components: (id: string) => call<{ components: Component[] }>("GET", `/api/projects/${id}/components`),
   undo: (id: string, commit: string) => call<{ commit: string }>("POST", `/api/projects/${id}/undo`, { commit }),
 };
 

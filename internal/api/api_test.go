@@ -573,7 +573,7 @@ func TestAgentScreenshotsFrames(t *testing.T) {
 	}
 }
 
-// Tokens change without the agent, each change its own undoable commit;
+// The Library: tokens change without the agent, each change its own undoable commit;
 // the agent changes them through the MCP within its run.
 func TestTokens(t *testing.T) {
 	e := newEnv(t)
@@ -604,6 +604,14 @@ func TestTokens(t *testing.T) {
 	}
 	if c := e.do("PATCH", "/api/projects/"+p.ID+"/tokens", map[string]string{"path": "color.nope", "value": "red"}, nil); c != 404 {
 		t.Errorf("unknown token: %d", c)
+	}
+
+	var comps struct {
+		Components []project.Component `json:"components"`
+	}
+	e.do("GET", "/api/projects/"+p.ID+"/components", nil, &comps)
+	if len(comps.Components) != 1 || comps.Components[0].Name != "Button" || strings.Join(comps.Components[0].Frames, ",") != "home" {
+		t.Errorf("components: %+v", comps.Components)
 	}
 
 	n := len(e.history(p.ID))

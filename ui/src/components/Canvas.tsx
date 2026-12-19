@@ -11,6 +11,8 @@ interface Props {
   ready: boolean;
   frameEls: Map<string, HTMLIFrameElement>;
   selected?: string;
+  /** Frames to point out (those that use a component). */
+  highlight?: string[];
   onFrameLoad: (id: string) => void;
   onMoveFrame: (id: string, x: number, y: number) => void;
   onFrameMenu: (id: string, action: "remove" | "reload" | "tab") => void;
@@ -166,7 +168,7 @@ export function Canvas(p: Props) {
                 </span>
               </div>
               <div
-                className={`h-full w-full overflow-hidden bg-white shadow-[0_8px_40px_rgba(0,0,0,.45)] ${p.selected === f.id ? "outline-2 outline-[var(--accent)]" : "outline-1 outline-[var(--line)]"}`}
+                className={`h-full w-full overflow-hidden bg-white shadow-[0_8px_40px_rgba(0,0,0,.45)] ${p.selected === f.id || p.highlight?.includes(f.id) ? "outline-2 outline-[var(--accent)]" : "outline-1 outline-[var(--line)]"}`}
                 style={{ outlineStyle: "solid" }}
               >
                 {p.preview && p.ready && show ? (

@@ -1,17 +1,24 @@
 import { useEffect, useRef, useState } from "react";
-import type { Token } from "../lib/api";
+import type { Component, Frame, Token } from "../lib/api";
 import { groups, hex, shortName } from "../lib/tokens";
 
-/** The project's design tokens, editable without the agent. */
-export function Library(p: { tokens: Token[]; busy: boolean; onSet: (path: string, value: string) => Promise<void> }) {
-  if (!p.tokens.length)
-    return (
-      <div className="p-4 text-sm text-[var(--t3)]">
-        This project has no tokens.json. Ask the agent to “move the colors and sizes into design tokens”.
-      </div>
-    );
+/** The project's design tokens, editable without the agent, and its shared components. */
+export function Library(p: {
+  tokens: Token[];
+  components: Component[];
+  frames: Frame[];
+  busy: boolean;
+  onSet: (path: string, value: string) => Promise<void>;
+  onHighlight: (frames: string[]) => void;
+}) {
+  const names = new Map(p.frames.map((f) => [f.id, f.name]));
   return (
     <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
+      {p.tokens.length === 0 && (
+        <p className="text-sm text-[var(--t3)]">
+          This project has no tokens.json. Ask the agent to “move the colors and sizes into design tokens”.
+        </p>
+      )}
       {groups(p.tokens).map(([g, list]) => (
         <section key={g}>
           <h3 className="mb-2 text-xs font-medium tracking-wide text-[var(--t3)] uppercase">{g}</h3>
@@ -22,9 +29,39 @@ export function Library(p: { tokens: Token[]; busy: boolean; onSet: (path: strin
           </ul>
         </section>
       ))}
-      <p className="text-xs text-[var(--t3)]">
-        Each change is its own step in History. In code: <code>var(--color-primary)</code> or <code>bg-primary</code>.
-      </p>
+      {p.tokens.length > 0 && (
+        <p className="text-xs text-[var(--t3)]">
+          Each change is its own step in History. In code: <code>var(--color-primary)</code> or <code>bg-primary</code>.
+        </p>
+      )}
+      <section>
+        <h3 className="mb-2 text-xs font-medium tracking-wide text-[var(--t3)] uppercase">Components</h3>
+        {p.components.length === 0 ? (
+          <p className="text-sm text-[var(--t3)]">
+            No shared components in src/components yet. Select an element and choose “Make a component”.
+          </p>
+        ) : (
+          <ul className="space-y-1">
+            {p.components.map((c) => (
+              <li
+                key={c.file + c.name}
+                className="rounded-lg px-2 py-1.5 hover:bg-[var(--panel-2)]"
+                onMouseEnter={() => p.onHighlight(c.frames)}
+                onMouseLeave={() => p.onHighlight([])}
+                title={c.file}
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-sm font-medium">{c.name}</span>
+                  <span className="truncate font-mono text-xs text-[var(--t3)]">{c.file.replace(/^src\/components\//, "")}</span>
+                </div>
+                <p className="truncate text-xs text-[var(--t3)]">
+                  {c.frames.length ? `In ${c.frames.map((f) => names.get(f) ?? f).join(", ")}` : "Not used in any frame"}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }
