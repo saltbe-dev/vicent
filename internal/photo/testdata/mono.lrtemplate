@@ -1,0 +1,25 @@
+s = {
+	id = "6B1D0A9E-0000-0000-0000-000000000000",
+	internalName = "Mono Punch",
+	title = ZSTR "Mono Punch",
+	type = "Develop",
+	value = {
+		settings = {
+			ConvertToGrayscale = true,
+			Contrast2012 = 35,
+			Clarity2012 = 20,
+			GrayMixerBlue = -40,
+			GrayMixerOrange = 15,
+			ToneCurvePV2012 = {
+				0,
+				0,
+				128,
+				120,
+				255,
+				255,
+			},
+		},
+		uuid = "6B1D0A9E-0000-0000-0000-000000000000",
+	},
+	version = 0,
+}

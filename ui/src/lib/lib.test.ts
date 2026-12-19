@@ -3,6 +3,7 @@ import { fit, inside, openArea, visible, zoomAt, zoomIn } from "./canvas";
 import { actionOf, lastUndoable } from "./history";
 import { readPick, sourceOf } from "./pick";
 import type { HistoryEntry } from "./api";
+import { accepted, allTags, kindLabel, parseTags, previewURL } from "./presets";
 
 describe("canvas", () => {
   it("zooms around the pointer", () => {
@@ -124,5 +125,28 @@ describe("figma", () => {
     expect(figmaLink("https://www.figma.com/design/AbCdEf1234567890/App")).toBe(false);
     expect(figmaLink("https://evil.com/design/AbCdEf1234567890/App?node-id=4-20")).toBe(false);
     expect(figmaLink("not a link")).toBe(false);
+  });
+});
+
+describe("presets", () => {
+  it("takes only preset files", () => {
+    expect(accepted("Warm.XMP")).toBe(true);
+    expect(accepted("pack.zip")).toBe(true);
+    expect(accepted("look.cube")).toBe(true);
+    expect(accepted("photo.jpg")).toBe(false);
+  });
+  it("lists the AI's tags, then the measured ones it lacks", () => {
+    expect(allTags({ tags: ["warm", "portrait"], auto: ["warm", "grain"] })).toEqual([
+      { tag: "warm", auto: false },
+      { tag: "portrait", auto: false },
+      { tag: "grain", auto: true },
+    ]);
+  });
+  it("reads typed tags", () => {
+    expect(parseTags(" Warm, film,, warm , Golden hour")).toEqual(["warm", "film", "golden hour"]);
+  });
+  it("changes a preview's address when the preset changes", () => {
+    expect(previewURL({ id: "abc", hash: "0123456789" }, "sample", 640)).toBe("/api/image/presets/abc/preview?photo=sample&edge=640&v=01234567");
+    expect(kindLabel("lut")).toBe("LUT");
   });
 });

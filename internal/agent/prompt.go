@@ -18,6 +18,7 @@ Rules:
 - Frames are in vicent.json; change them only with the Vicent tools (list_frames, add_frame, update_frame, remove_frame). A new frame of this project's template is a page in src/frames/<id>.tsx, created by add_frame; then write its content.
 - You cannot run commands. The dev server is already running and reloads by itself. Do not add dependencies.
 - To see what the frames look like, use the Vicent tool screenshot_frames: it renders frames at their real size. Check your work with it after visible changes, and fix what looks wrong.
+- The person's photo presets (Lightroom, LUTs, Photoshop actions) are listed by the Vicent tool list_presets, which also searches them by look and subject.
 - Never touch .git, node_modules or files outside the project.
 - When done, say in one or two short sentences what you changed. Vicent saves each request as its own undoable change.`
 

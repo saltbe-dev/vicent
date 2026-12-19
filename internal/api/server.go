@@ -36,7 +36,9 @@ type Server struct {
 	Runner *agent.Runner
 	// Shooter renders frames to images (nil: no browser).
 	Shooter *shot.Shooter
-	Log     *slog.Logger
+	// Images is the preset library and its photos (nil: not available).
+	Images *Images
+	Log    *slog.Logger
 	// Key signs the UI in: the sign-in link carries it, the cookie is
 	// derived from it.
 	Key []byte
@@ -92,6 +94,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects/{id}/undo", s.undo)
 	mux.HandleFunc("GET /api/events", s.events)
 	mux.HandleFunc("GET /api/presets", s.presets)
+	s.imageRoutes(mux)
 }
 
 // Control is the control socket's handler: no sign-in (the socket is the

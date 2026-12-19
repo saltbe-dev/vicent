@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FolderLock, FolderOpen, LayoutGrid, Plus, Search, Trash2 } from "lucide-react";
+import { Aperture, FolderLock, FolderOpen, LayoutGrid, Plus, Search, Trash2 } from "lucide-react";
 import { api, type ProjectInfo } from "../lib/api";
 import { go } from "../App";
+import { Presets } from "./Presets";
 
-type Section = "projects" | "folders";
+type Section = "projects" | "presets" | "folders";
 
-/** The projects, the allowed folders, and making a project. */
+/** The projects, the photo presets, the allowed folders, and making a project. */
 export function Projects() {
   const [section, setSection] = useState<Section>("projects");
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
@@ -54,13 +55,16 @@ export function Projects() {
 
   return (
     <div className="flex h-full flex-col md:flex-row">
-      <aside className="flex shrink-0 items-center gap-1 border-b border-[var(--line)] px-3 py-2 md:w-60 md:flex-col md:items-stretch md:gap-1 md:border-r md:border-b-0 md:px-4 md:py-5">
+      <aside className="flex shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-[var(--line)] px-3 py-2 md:w-60 md:flex-col md:items-stretch md:gap-1 md:border-r md:border-b-0 md:px-4 md:py-5">
         <div className="mr-3 flex items-center gap-2 md:mr-0 md:mb-6 md:px-2">
           <span className="grid size-7 place-items-center rounded-[9px] bg-[image:var(--gradient)] text-[13px] font-bold text-black">V</span>
           <span className="text-[15px] font-semibold">Vicent</span>
         </div>
         <button type="button" className="nav-item" aria-current={section === "projects"} onClick={() => setSection("projects")}>
           <LayoutGrid /> Projects
+        </button>
+        <button type="button" className="nav-item" aria-current={section === "presets"} onClick={() => setSection("presets")}>
+          <Aperture /> Presets
         </button>
         <button type="button" className="nav-item" aria-current={section === "folders"} onClick={() => setSection("folders")}>
           <FolderLock /> Allowed folders
@@ -136,6 +140,8 @@ export function Projects() {
                 </ul>
               )}
             </>
+          ) : section === "presets" ? (
+            <Presets />
           ) : (
             <Folders folders={folders} busy={busy} act={act} />
           )}

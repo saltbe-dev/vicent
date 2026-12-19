@@ -129,6 +129,9 @@ func up(args []string) error {
 	runner := &agent.Runner{Bin: envOr("VICENT_CLAUDE_BIN", "claude"), Self: self, RunsDir: paths.Runs(dir)}
 	srv := api.New(st, events.New(), runner, key, log)
 	srv.Shooter = &shot.Shooter{TempDir: filepath.Join(dir, "tmp"), NoSandbox: os.Getenv("VICENT_BROWSER_NO_SANDBOX") == "1"}
+	if srv.Images, err = api.OpenImages(paths.Presets(dir), paths.Photos(dir), filepath.Join(dir, "tmp")); err != nil {
+		return err
+	}
 
 	wl, err := net.Listen("tcp", *listen)
 	if err != nil {

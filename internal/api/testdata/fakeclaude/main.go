@@ -40,6 +40,10 @@ func main() {
 	}
 	b, _ := io.ReadAll(os.Stdin)
 	prompt := string(b)
+	if strings.Contains(strings.Join(os.Args, " "), "--output-format json") {
+		look(prompt)
+		return
+	}
 	session := "fake-session"
 	if resume != "" {
 		session = resume
@@ -97,6 +101,14 @@ func main() {
 		tool("mcp__vicent__screenshot_frames", args)
 		emit(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": "SEEN " + out}}}})
 	}
+	if strings.Contains(prompt, "PRESETS") {
+		out, err := mcpCall(mcpConfig, "list_presets", map[string]any{"query": "quente, retrato"})
+		if err != nil {
+			out = "ERROR " + err.Error()
+		}
+		tool("mcp__vicent__list_presets", map[string]any{"query": "quente, retrato"})
+		emit(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": "PRESETS " + out}}}})
+	}
 	if strings.Contains(prompt, "Import a frame from Figma") {
 		args := strings.Join(os.Args, " ")
 		emit(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": fmt.Sprintf("FIGMA strict=%v figma-tools=%v", strings.Contains(args, "--strict-mcp-config"), strings.Contains(args, "mcp__figma__get_design_context"))}}}})
@@ -117,6 +129,56 @@ func main() {
 	final := "PROMPT:" + prompt
 	emit(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": final}}}})
 	emit(map[string]any{"type": "result", "subtype": "success", "result": final, "total_cost_usd": 0.01, "session_id": session})
+}
+
+// look answers a question about pictures (--output-format json): it checks
+// it may only read, and that the pictures it is told about are there.
+func look(prompt string) {
+	args := strings.Join(os.Args, " ")
+	answer := func(text string, isErr bool) {
+		emit(map[string]any{"type": "result", "subtype": "success", "is_error": isErr, "result": text})
+	}
+	if !strings.Contains(args, "--allowedTools=Read ") || !strings.Contains(args, "--strict-mcp-config") || !strings.Contains(args, "Bash,") || strings.Contains(args, "acceptEdits") {
+		answer("UNSAFE "+args, true)
+		return
+	}
+	have := func(f string) bool { _, err := os.Stat(f); return err == nil }
+	switch {
+	case strings.Contains(prompt, "describe photo presets"):
+		if !have("sample.jpg") {
+			answer("no sample.jpg", true)
+			return
+		}
+		var out []map[string]any
+		for _, sec := range strings.Split(prompt, "\n## ")[1:] {
+			id := regexp.MustCompile(`id: ([0-9a-f]{12})`).FindStringSubmatch(sec)
+			if id == nil {
+				continue
+			}
+			if pic := regexp.MustCompile(`picture: (\S+)`).FindStringSubmatch(sec); pic != nil && !have(pic[1]) {
+				answer("missing "+pic[1], true)
+				return
+			}
+			out = append(out, map[string]any{"id": id[1], "description": "A fake description.", "tags": []string{"Warm", "portrait", "film"}})
+		}
+		b, _ := json.Marshal(map[string]any{"presets": out})
+		answer("```json\n"+string(b)+"\n```", false)
+	case strings.Contains(prompt, "pick a photo preset"):
+		if !have("photo.jpg") {
+			answer("no photo.jpg", true)
+			return
+		}
+		ids := regexp.MustCompile(`(?m)^([0-9a-f]{12}) \|`).FindAllStringSubmatch(prompt, -1)
+		var picks []map[string]string
+		picks = append(picks, map[string]string{"id": "ffffffffffff", "why": "made up"})
+		for _, m := range ids {
+			picks = append(picks, map[string]string{"id": m[1], "why": "It suits it."})
+		}
+		b, _ := json.Marshal(map[string]any{"photo": "A test photo.", "picks": picks})
+		answer(string(b), false)
+	default:
+		answer("I do not know", true)
+	}
 }
 
 // mcpCall starts the Vicent MCP server from the run's configuration and

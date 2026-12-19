@@ -174,6 +174,11 @@ var tools = []map[string]any{
 		"inputSchema": obj(map[string]any{"ids": map[string]any{"type": "array", "items": idProp, "maxItems": 12, "description": "Frame ids. Leave out for every frame."}}),
 	},
 	{
+		"name":        "list_presets",
+		"description": "List or search the person's photo presets (Lightroom presets, LUTs, Photoshop actions): id, name, kind, tags and description. The search takes looks and subjects in any of English, Portuguese or Spanish, separated by commas (\"warm, high contrast, portrait\").",
+		"inputSchema": obj(map[string]any{"query": map[string]any{"type": "string", "description": "What to look for. Leave out for every preset."}}),
+	},
+	{
 		"name":        "remove_frame",
 		"description": "Remove a frame from the canvas. Its page file stays; delete it yourself if it is no longer used.",
 		"inputSchema": obj(map[string]any{"id": idProp}, "id"),
@@ -195,6 +200,9 @@ func (s *Server) call(name string, args json.RawMessage) (string, error) {
 	switch name {
 	case "list_frames":
 		return s.do(http.MethodGet, base, nil)
+	case "list_presets":
+		q, _ := a["query"].(string)
+		return s.listPresets(q)
 	case "list_tokens":
 		return s.do(http.MethodGet, "/api/projects/"+url.PathEscape(s.Project)+"/tokens", nil)
 	case "set_token":
@@ -214,6 +222,44 @@ func (s *Server) call(name string, args json.RawMessage) (string, error) {
 		return s.do(http.MethodDelete, base+"/"+id+"?by=agent", nil)
 	}
 	return "", fmt.Errorf("unknown tool %s", name)
+}
+
+// listPresets is the library, a preset a line.
+func (s *Server) listPresets(q string) (string, error) {
+	b, err := s.request(http.MethodGet, "/api/image/presets?q="+url.QueryEscape(q), nil, 30*time.Second, 16<<20)
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		Presets []struct {
+			ID          string   `json:"id"`
+			Name        string   `json:"name"`
+			Kind        string   `json:"kind"`
+			Tags        []string `json:"tags"`
+			Auto        []string `json:"auto"`
+			Description string   `json:"description"`
+		} `json:"presets"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return "", err
+	}
+	if len(out.Presets) == 0 {
+		if q != "" {
+			return "No preset matches.", nil
+		}
+		return "The preset library is empty: the person imports presets in Vicent's Presets page.", nil
+	}
+	var sb strings.Builder
+	sb.WriteString("id | name | kind | tags | description\n")
+	for i, p := range out.Presets {
+		if i == 200 {
+			fmt.Fprintf(&sb, "… and %d more: search to narrow it down.\n", len(out.Presets)-200)
+			break
+		}
+		tags := strings.Join(append(append([]string{}, p.Tags...), p.Auto...), ", ")
+		fmt.Fprintf(&sb, "%s | %s | %s | %s | %s\n", p.ID, p.Name, p.Kind, tags, strings.Join(strings.Fields(p.Description), " "))
+	}
+	return sb.String(), nil
 }
 
 var frameID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)

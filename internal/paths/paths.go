@@ -42,3 +42,9 @@ func Runs(dir string) string { return filepath.Join(dir, "runs") }
 
 // Addr is where the running daemon writes its web address.
 func Addr(dir string) string { return filepath.Join(dir, "ui.addr") }
+
+// Presets is the photo preset library.
+func Presets(dir string) string { return filepath.Join(dir, "presets") }
+
+// Photos is the photos presets are tried on (Vicent's copies).
+func Photos(dir string) string { return filepath.Join(dir, "photos") }

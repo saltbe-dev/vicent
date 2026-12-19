@@ -60,6 +60,17 @@ every PowerPoint and Keynote has, spaced to the page's width). **+ Frame → Fro
 frame (paste its link) with the project's components and tokens, through the Figma MCP
 server in your own Claude Code; Vicent never sees your Figma sign-in.
 
+**Presets** (on the home page) is your library of photo presets: import Lightroom presets
+(`.xmp`, `.lrtemplate`), LUTs (`.cube`) and Photoshop action sets (`.atn`), one by one or in
+a `.zip`. Each is previewed on a sample photo (Vicent's own, or one of yours; hold a
+picture to compare), with tags measured from what it does. **Describe with AI** has your
+Claude Code look at the previews and write a description and tags; search them in your own
+words ("quente, contraste alto, retrato"). **Which preset for my photo?** has it pick
+presets for a photo you choose and shows each side by side with it; save a copy with the
+preset. Lightroom previews are an approximation of Adobe's look (a LUT is exact); actions
+run only in Photoshop, so they are listed, not previewed. Vicent keeps copies: your files
+are never changed.
+
 ## Develop
 
 ```sh
@@ -88,6 +99,8 @@ internal/agent          one headless Claude Code run per request, with the Vicen
 internal/mcpserver      the Vicent MCP server (frame tools, screenshots), talking to the daemon
 internal/shot           renders frames in a headless browser at their sizes: PNG, PDF, slide text
 internal/pptx           writes PowerPoint decks (Office Open XML) from rendered frames
+internal/photo          the photo pipeline: decode, Lightroom develop settings, LUTs, .xmp/.atn readers
+internal/presets        the preset library: import, measured tags, previews, search, AI prompts
 internal/gitx           a commit per change, undo by revert, the .git guard
 internal/tokens         tokens.json: list and change design tokens, keeping the file's order
 internal/folders        the allowed-folders rule
@@ -107,6 +120,8 @@ docs/                   the plan
 - Each project's preview has its own origin, may be framed only by the UI, never gets the
   UI's cookie, and cannot install a service worker. Messages from a frame are untrusted
   and checked again by the core.
+- Asking the AI about presets or a photo runs your `claude` CLI in a folder holding only
+  the pictures it needs, with the Read tool alone and no MCP server.
 - A Figma import loads your own Claude Code MCP servers (that is where Figma's is), and
   allows only Figma's reading tools (design context, variables, screenshot, metadata).
 - The agent's screenshots render only frames on the canvas, from the project's own preview:
