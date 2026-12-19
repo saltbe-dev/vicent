@@ -142,7 +142,7 @@ export function Canvas(p: Props) {
   return (
     <div
       ref={box}
-      className="relative h-full w-full touch-none overflow-hidden bg-[radial-gradient(circle,#26262e_1px,transparent_1px)] [background-size:24px_24px]"
+      className="relative h-full w-full touch-none overflow-hidden bg-[radial-gradient(circle,#1f1f1f_1px,transparent_1px)] [background-size:24px_24px]"
       style={{ cursor: drag?.kind === "pan" ? "grabbing" : "default" }}
       onPointerDown={down}
       onPointerMove={move}
@@ -161,14 +161,14 @@ export function Canvas(p: Props) {
                 onPointerDown={(e) => frameDown(e, f)}
                 title="Drag to move the frame"
               >
-                <span className={`truncate font-medium ${p.selected === f.id ? "text-[var(--accent)]" : ""}`}>{f.name}</span>
+                <span className={`truncate font-medium ${p.selected === f.id ? "text-[var(--blue)]" : ""}`}>{f.name}</span>
                 <span className="flex shrink-0 items-center gap-[0.6em] text-[var(--t3)]">
                   {f.width}×{f.height}
                   <FrameMenu onAction={(a) => p.onFrameMenu(f.id, a)} />
                 </span>
               </div>
               <div
-                className={`h-full w-full overflow-hidden bg-white shadow-[0_8px_40px_rgba(0,0,0,.45)] ${p.selected === f.id || p.highlight?.includes(f.id) ? "outline-2 outline-[var(--accent)]" : "outline-1 outline-[var(--line)]"}`}
+                className={`h-full w-full overflow-hidden bg-white shadow-[0_8px_40px_rgba(0,0,0,.45)] ${p.selected === f.id || p.highlight?.includes(f.id) ? "outline-2 outline-[var(--blue)]" : "outline-1 outline-[var(--line)]"}`}
                 style={{ outlineStyle: "solid" }}
               >
                 {p.preview && p.ready && show ? (
@@ -197,7 +197,7 @@ export function Canvas(p: Props) {
         })}
       </div>
       {p.frames.length === 0 && (
-        <p className="absolute inset-0 grid place-items-center text-[var(--t3)]">No frames yet: add one, or ask for screens in the chat.</p>
+        <p className="absolute inset-0 grid place-items-center text-[13px] text-[var(--t2)]">No frames yet: add one, or ask for screens in the chat.</p>
       )}
     </div>
   );
@@ -212,7 +212,7 @@ function FrameMenu({ onAction }: { onAction: (a: "remove" | "reload" | "tab") =>
       </button>
       {open && (
         <span
-          className="absolute top-full right-0 z-10 flex min-w-[9em] flex-col rounded-[0.5em] border border-[var(--line)] bg-[var(--panel)] py-[0.3em] text-[var(--t1)]"
+          className="absolute top-full right-0 z-10 flex min-w-[9em] flex-col rounded-[0.9em] border border-[var(--line)] bg-[var(--panel)] p-[0.3em] text-[var(--t1)]"
           onMouseLeave={() => setOpen(false)}
         >
           {(
@@ -225,7 +225,7 @@ function FrameMenu({ onAction }: { onAction: (a: "remove" | "reload" | "tab") =>
             <button
               key={a}
               type="button"
-              className="px-[0.8em] py-[0.3em] text-left hover:bg-[var(--panel-2)]"
+              className="rounded-[0.6em] px-[0.8em] py-[0.35em] text-left hover:bg-[var(--panel-2)]"
               onClick={() => {
                 setOpen(false);
                 onAction(a);

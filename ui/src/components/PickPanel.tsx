@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ArrowUp, Component } from "lucide-react";
 import { describe, sourceOf } from "../lib/pick";
 import type { Pick } from "./ProjectView";
 
@@ -25,14 +26,14 @@ export function PickPanel(p: { pick: Pick; frameName: string; busy: boolean; onS
   };
   return (
     <form
-      className="absolute inset-x-3 bottom-3 mx-auto max-w-xl rounded-xl border border-[var(--accent)]/50 bg-[var(--panel)] p-3 shadow-2xl"
+      className="card absolute inset-x-3 bottom-3 mx-auto max-w-xl border-[var(--line-2)] p-4 shadow-[0_20px_60px_rgba(0,0,0,.6)]"
       onSubmit={(e) => {
         e.preventDefault();
         void send();
       }}
     >
-      <p className="mb-1 truncate text-sm">
-        <span className="text-[var(--t3)]">{p.frameName} · </span>
+      <p className="mb-1 truncate text-[13px] font-semibold">
+        <span className="chip chip-blue mr-2">{p.frameName}</span>
         {move ? (
           <>
             Move {describe(m.el)} {m.where} {describe(m.target)}
@@ -41,11 +42,11 @@ export function PickPanel(p: { pick: Pick; frameName: string; busy: boolean; onS
           describe(m.el)
         )}
       </p>
-      {src && <p className="mb-2 truncate font-mono text-xs text-[var(--t3)]">{src}</p>}
+      {src && <p className="mb-3 truncate font-mono text-[11.5px] text-[var(--t3)]">{src}</p>}
       <textarea
         autoFocus
         rows={2}
-        className="input mb-2 resize-none"
+        className="input mb-3 resize-none"
         placeholder={move ? "Notes (optional)" : "What should change? (e.g. more rounded, in every screen)"}
         value={note}
         onChange={(e) => setNote(e.target.value)}
@@ -57,7 +58,7 @@ export function PickPanel(p: { pick: Pick; frameName: string; busy: boolean; onS
         }}
       />
       <div className="flex items-center justify-end gap-2">
-        {p.busy && <span className="mr-auto text-xs text-[var(--t3)]">The agent is still working on the last request.</span>}
+        {p.busy && <span className="chip chip-orange mr-auto">The agent is still working</span>}
         {!move && !p.busy && (
           <button
             type="button"
@@ -66,14 +67,14 @@ export function PickPanel(p: { pick: Pick; frameName: string; busy: boolean; onS
             title="Turn this element into a shared component, used everywhere it appears"
             onClick={() => void send(MAKE_COMPONENT)}
           >
-            Make a component
+            <Component /> Make a component
           </button>
         )}
         <button type="button" className="btn" onClick={p.onCancel}>
           {move ? "Undo" : "Cancel"}
         </button>
         <button className="btn btn-primary" disabled={!ready}>
-          {sending ? "Sending…" : move ? "Move it" : "Send"}
+          {sending ? "Sending…" : move ? "Move it" : "Send"} <ArrowUp />
         </button>
       </div>
     </form>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowLeft, Download, Frame as FrameIcon, History as HistoryIcon, MessageSquare, Minus, MousePointer2, Plus, Shapes, Undo2, X } from "lucide-react";
 import { api, listen, type DevStatus, type Frame, type HistoryEntry, type Message, type ProjectView as PV, type RunInfo, type Token, type Component } from "../lib/api";
 import { pickCommand, readPick, type PickCommand, type PickMessage } from "../lib/pick";
 import { lastUndoable } from "../lib/history";
@@ -214,65 +215,73 @@ export function ProjectView({ id }: { id: string }) {
   const last = lastUndoable(history);
   return (
     <div className="flex h-full flex-col">
-      <header className="flex flex-wrap items-center gap-2 border-b border-[var(--line)] bg-[var(--panel)] px-3 py-2">
-        <button type="button" className="btn" onClick={() => go("/")} aria-label="Projects">
-          ←
+      <header className="flex h-12 shrink-0 items-center gap-1.5 px-2 sm:px-3">
+        <button type="button" className="btn btn-ghost btn-icon" onClick={() => go("/")} aria-label="Projects" title="Projects">
+          <ArrowLeft />
         </button>
-        <h1 className="mr-1 truncate font-semibold">{pv?.project.name ?? "…"}</h1>
+        <h1 className="mr-1 truncate text-[14px] font-semibold">{pv?.project.name ?? "…"}</h1>
         <DevChip dev={dev} />
         <span className="flex-1" />
         <button
           type="button"
-          className="btn"
+          className={`btn ${selecting ? "accent-ring" : ""}`}
           aria-pressed={selecting}
           disabled={!ready}
           onClick={() => setSelecting((s) => !s)}
           title="Point at an element to ask for a change, or drag one to move it (S)"
         >
-          Select
+          <MousePointer2 /> <span className="hidden sm:inline">Select</span>
         </button>
-        <button type="button" className="btn" onClick={() => setAdding(true)}>
-          + Frame
+        <button type="button" className="btn" onClick={() => setAdding(true)} title="Add a frame">
+          <Plus /> <span className="hidden sm:inline">Frame</span>
         </button>
-        <button type="button" className="btn" disabled={!frames.length} onClick={() => setExporting(true)}>
-          Export
-        </button>
-        <span className="hidden items-center gap-1 sm:flex">
-          <button type="button" className="btn" onClick={() => setZoomSignal((z) => ({ factor: 1 / 1.25, n: z.n + 1 }))} aria-label="Zoom out">
-            −
+        <span className="hidden items-center rounded-full border border-[var(--line)] bg-[var(--panel-2)] lg:flex">
+          <button type="button" className="btn btn-ghost btn-icon" onClick={() => setZoomSignal((z) => ({ factor: 1 / 1.25, n: z.n + 1 }))} aria-label="Zoom out">
+            <Minus />
           </button>
-          <button type="button" className="btn w-16 justify-center" onClick={() => setFitSignal((n) => n + 1)} title="Fit every frame">
+          <button type="button" className="min-w-12 text-center text-[12px] text-[var(--t2)] tabular-nums hover:text-[var(--t1)]" onClick={() => setFitSignal((n) => n + 1)} title="Fit every frame">
             {Math.round(zoom * 100)}%
           </button>
-          <button type="button" className="btn" onClick={() => setZoomSignal((z) => ({ factor: 1.25, n: z.n + 1 }))} aria-label="Zoom in">
-            +
+          <button type="button" className="btn btn-ghost btn-icon" onClick={() => setZoomSignal((z) => ({ factor: 1.25, n: z.n + 1 }))} aria-label="Zoom in">
+            <Plus />
           </button>
         </span>
-        <button type="button" className="btn" disabled={!last || !!run} onClick={() => void undoLast()} title={last ? `Undo: ${last.subject.replace(/^vicent: /, "")} (Ctrl+Z)` : "Nothing to undo"}>
-          ↶ Undo
+        <button
+          type="button"
+          className="btn btn-icon"
+          disabled={!last || !!run}
+          onClick={() => void undoLast()}
+          aria-label="Undo"
+          title={last ? `Undo: ${last.subject.replace(/^vicent: /, "")} (Ctrl+Z)` : "Nothing to undo"}
+        >
+          <Undo2 />
         </button>
-        <button type="button" className="btn md:hidden" onClick={() => setPanel((s) => !s)}>
-          {panel ? "Canvas" : "Chat"}
+        <button type="button" className="btn btn-primary" disabled={!frames.length} onClick={() => setExporting(true)}>
+          <Download /> <span className="hidden sm:inline">Export</span>
+        </button>
+        <button type="button" className="btn btn-icon md:hidden" onClick={() => setPanel((s) => !s)} aria-label={panel ? "Show the canvas" : "Show the chat"}>
+          {panel ? <FrameIcon /> : <MessageSquare />}
         </button>
       </header>
       {error && (
-        <div className="flex items-start justify-between gap-3 border-b border-[var(--danger)]/40 bg-[var(--danger)]/10 px-3 py-2 text-sm">
+        <div className="card mx-2 mb-2 flex items-start justify-between gap-3 border-[var(--danger)]/40 px-4 py-2.5 text-[13px] text-[var(--danger)]" role="alert">
           <span>{error}</span>
-          <button type="button" className="text-[var(--t2)]" onClick={() => setError("")}>
-            ✕
+          <button type="button" className="text-[var(--t2)] hover:text-[var(--t1)]" onClick={() => setError("")} aria-label="Dismiss">
+            <X className="size-4" strokeWidth={1.6} />
           </button>
         </div>
       )}
       {pv?.tampered && (
-        <div className="flex items-center justify-between gap-3 border-b border-[var(--danger)]/40 bg-[var(--danger)]/10 px-3 py-2 text-sm">
-          <span>This project's .git folder changed outside Vicent, so Vicent does not run git there. Check .git/config and .git/hooks.</span>
+        <div className="card mx-2 mb-2 flex items-center justify-between gap-3 border-[var(--danger)]/40 px-4 py-2.5 text-[13px]">
+          <span className="chip chip-red">Git paused</span>
+          <span className="flex-1">This project's .git folder changed outside Vicent, so Vicent does not run git there. Check .git/config and .git/hooks.</span>
           <button type="button" className="btn" onClick={() => api.trust(id).then(() => api.project(id).then(setPV), fail)}>
             I checked it
           </button>
         </div>
       )}
-      <div className="relative flex min-h-0 flex-1">
-        <div className={`relative min-w-0 flex-1 ${panel ? "hidden md:block" : ""}`}>
+      <div className="relative flex min-h-0 flex-1 gap-2 px-2 pb-2">
+        <div className={`card relative min-w-0 flex-1 overflow-hidden ${panel ? "hidden md:block" : ""}`}>
           <Canvas
             frames={frames}
             preview={pv?.preview}
@@ -298,21 +307,22 @@ export function ProjectView({ id }: { id: string }) {
             />
           )}
           {waiting && !pick && (
-            <p className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--panel)] px-4 py-2 text-sm">
+            <p className="chip chip-orange absolute bottom-4 left-1/2 -translate-x-1/2 px-3 py-1.5 text-[12.5px]">
               <span className="live-dot" /> Sent. Waiting for the agent to move it…
             </p>
           )}
         </div>
-        <aside data-canvas-cover className={`flex min-h-0 w-full flex-col border-l border-[var(--line)] bg-[var(--panel)] md:w-[380px] ${panel ? "" : "hidden md:flex"}`}>
-          <nav className="flex border-b border-[var(--line)]">
-            {(["chat", "history", "library"] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                className={`flex-1 py-2 text-sm font-medium capitalize ${tab === t ? "border-b-2 border-[var(--t1)] text-[var(--t1)]" : "text-[var(--t3)]"}`}
-                onClick={() => setTab(t)}
-              >
-                {t}
+        <aside data-canvas-cover className={`card flex min-h-0 w-full flex-col overflow-hidden md:w-[380px] ${panel ? "" : "hidden md:flex"}`}>
+          <nav className="flex gap-1 border-b border-[var(--line)] p-2">
+            {(
+              [
+                ["chat", "Chat", MessageSquare],
+                ["history", "History", HistoryIcon],
+                ["library", "Library", Shapes],
+              ] as const
+            ).map(([t, label, Icon]) => (
+              <button key={t} type="button" className="nav-item flex-1 justify-center" aria-current={tab === t} onClick={() => setTab(t)}>
+                <Icon /> {label}
               </button>
             ))}
           </nav>
@@ -370,15 +380,15 @@ export function ProjectView({ id }: { id: string }) {
 function DevChip({ dev }: { dev: DevStatus }) {
   const text: Record<DevStatus["state"], string> = {
     stopped: "Stopped",
-    installing: "Installing packages…",
-    starting: "Starting…",
+    installing: "Installing packages",
+    starting: "Starting",
     running: "Live",
     failed: "Dev server failed",
   };
-  const color = dev.state === "running" ? "bg-emerald-400" : dev.state === "failed" ? "bg-[var(--danger)]" : "bg-[var(--accent)]";
+  const kind = dev.state === "running" ? "chip-green" : dev.state === "failed" ? "chip-red" : dev.state === "stopped" ? "" : "chip-orange";
   return (
-    <span className="flex items-center gap-1.5 text-xs text-[var(--t2)]" title={dev.error}>
-      <span className={`inline-block h-2 w-2 rounded-full ${color}`} />
+    <span className={`chip ${kind}`} title={dev.error}>
+      <span className={dev.state === "running" ? "inline-block size-1.5 rounded-full bg-current" : dev.state === "failed" || dev.state === "stopped" ? "inline-block size-1.5 rounded-full bg-current" : "live-dot"} />
       {text[dev.state]}
     </span>
   );
@@ -387,8 +397,8 @@ function DevChip({ dev }: { dev: DevStatus }) {
 function DevOverlay({ dev }: { dev: DevStatus }) {
   if (dev.state !== "failed") return null;
   return (
-    <div className="absolute inset-x-4 bottom-4 rounded-xl border border-[var(--danger)]/40 bg-[var(--panel)] p-4 text-sm">
-      <p className="mb-2 font-medium">The project's dev server is not running.</p>
+    <div className="card absolute inset-x-4 bottom-4 border-[var(--danger)]/40 p-4 text-[13px]">
+      <p className="mb-2 font-semibold">The project's dev server is not running.</p>
       <p className="text-[var(--t2)]">{dev.error}</p>
     </div>
   );

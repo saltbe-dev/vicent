@@ -33,9 +33,9 @@ export function AddFrame(p: {
   let id = base;
   for (let n = 2; p.taken.includes(id); n++) id = `${base}-${n}`;
   return (
-    <div className="fixed inset-0 z-20 grid place-items-center bg-black/60 p-4" onClick={p.onClose}>
+    <div className="fixed inset-0 z-20 grid place-items-center bg-black/70 p-4 backdrop-blur-sm" onClick={p.onClose}>
       <form
-        className="w-full max-w-md rounded-xl border border-[var(--line)] bg-[var(--panel)] p-4"
+        className="card w-full max-w-md p-5"
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
@@ -48,7 +48,7 @@ export function AddFrame(p: {
         }}
       >
         <div className="mb-3 flex items-center gap-2">
-          <h2 className="mr-auto font-semibold">New frame</h2>
+          <h2 className="mr-auto text-[15px] font-semibold">New frame</h2>
           <button type="button" className="btn" aria-pressed={mode === "new"} onClick={() => setMode("new")}>
             Blank
           </button>
@@ -65,7 +65,7 @@ export function AddFrame(p: {
               value={link}
               onChange={(e) => setLink(e.target.value)}
             />
-            <p className="mb-3 text-xs text-[var(--t3)]">
+            <p className="mb-3 text-[12px] text-[var(--t2)]">
               In Figma, select the frame and use Copy link to selection. The agent reads it with the Figma MCP in your Claude Code (
               <code>claude mcp add --transport http figma https://mcp.figma.com/mcp</code>, then <code>/mcp</code> to sign in) and
               rebuilds it with this project's components and tokens. Vicent never sees your Figma sign-in, and never changes the
@@ -79,18 +79,18 @@ export function AddFrame(p: {
               key={pr.id}
               type="button"
               aria-pressed={preset === pr.id}
-              className="btn flex-col items-start"
+              className="btn h-auto flex-col items-start gap-0 rounded-2xl px-3 py-2"
               onClick={() => setPreset(pr.id)}
             >
               <span>{pr.name}</span>
-              <span className="text-xs text-[var(--t3)]">
+              <span className="text-[11.5px] text-[var(--t3)]">
                 {pr.width}×{pr.height}
               </span>
             </button>
           ))}
         </div>
         )}
-        {error && <p className="mb-3 text-sm text-[var(--danger)]">{error}</p>}
+        {error && <p className="mb-3 text-[13px] text-[var(--danger)]">{error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={p.onClose}>
             Cancel

@@ -38,16 +38,16 @@ export function Export(p: { project: string; name: string; frames: Frame[]; onCl
     }
   };
   return (
-    <div className="fixed inset-0 z-20 grid place-items-center bg-black/60 p-4" onClick={busy ? undefined : p.onClose}>
+    <div className="fixed inset-0 z-20 grid place-items-center bg-black/70 p-4 backdrop-blur-sm" onClick={busy ? undefined : p.onClose}>
       <form
-        className="w-full max-w-md rounded-xl border border-[var(--line)] bg-[var(--panel)] p-4"
+        className="card w-full max-w-md p-5"
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
           void run();
         }}
       >
-        <h2 className="mb-3 font-semibold">Export</h2>
+        <h2 className="mb-4 text-[15px] font-semibold">Export</h2>
         <div className="mb-3 grid grid-cols-3 gap-2">
           {FORMATS.map((f) => (
             <button key={f.id} type="button" aria-pressed={format === f.id} className="btn justify-center" onClick={() => setFormat(f.id)} title={f.hint}>
@@ -55,7 +55,7 @@ export function Export(p: { project: string; name: string; frames: Frame[]; onCl
             </button>
           ))}
         </div>
-        <p className="mb-3 text-xs text-[var(--t3)]">{FORMATS.find((f) => f.id === format)?.hint}</p>
+        <p className="mb-3 text-[12px] text-[var(--t2)]">{FORMATS.find((f) => f.id === format)?.hint}</p>
         {format === "png" && (
           <div className="mb-3 flex items-center gap-2 text-sm">
             <span className="text-[var(--t2)]">Size</span>
@@ -79,7 +79,7 @@ export function Export(p: { project: string; name: string; frames: Frame[]; onCl
             </li>
           ))}
         </ul>
-        {error && <p className="mb-3 text-sm text-[var(--danger)]">{error}</p>}
+        {error && <p className="mb-3 text-[13px] text-[var(--danger)]">{error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={p.onClose} disabled={busy}>
             Cancel

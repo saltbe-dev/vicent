@@ -4,6 +4,7 @@ package web
 import (
 	"embed"
 	"io/fs"
+	"mime"
 	"net/http"
 	"path"
 	"strings"
@@ -11,6 +12,11 @@ import (
 
 //go:embed all:ui
 var files embed.FS
+
+func init() {
+	// The UI's own font; Go's table does not know the type.
+	_ = mime.AddExtensionType(".woff2", "font/woff2")
+}
 
 // Handler serves the UI: a file when there is one, else index.html (the
 // UI's own router takes the path).

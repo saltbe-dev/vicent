@@ -50,6 +50,7 @@ export function App() {
     return (
       <main className="grid h-full place-items-center p-6 text-center">
         <div className="max-w-md">
+          <span className="mx-auto mb-4 grid size-10 place-items-center rounded-xl bg-[image:var(--gradient)] text-[16px] font-bold text-black">V</span>
           <h1 className="mb-2 text-xl font-semibold">Vicent</h1>
           <p className="text-[var(--t2)]">
             {error || "Not signed in."} Run <code className="text-[var(--t1)]">vicent ui --open</code> on this computer, or open
