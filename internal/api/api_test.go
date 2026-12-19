@@ -693,6 +693,29 @@ func TestExport(t *testing.T) {
 	if !strings.Contains(slide, "<a:t>slide-1</a:t>") {
 		t.Errorf("the frame's heading is not a text box: %s", slide)
 	}
+	// Exact slides: a picture each, with the text in it, and no text box.
+	resp, b = get("format=pptx-images&frames=slide-1,home")
+	z, err = zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	slides, pics := 0, 0
+	for _, f := range z.File {
+		if strings.HasPrefix(f.Name, "ppt/slides/slide") && strings.HasSuffix(f.Name, ".xml") {
+			slides++
+			r, _ := f.Open()
+			s, _ := io.ReadAll(r)
+			if strings.Contains(string(s), "<p:sp>") || !strings.Contains(string(s), "<p:pic>") {
+				t.Errorf("%s: %s", f.Name, s)
+			}
+		}
+		if strings.HasPrefix(f.Name, "ppt/media/") {
+			pics++
+		}
+	}
+	if slides != 2 || pics != 2 || !strings.Contains(resp.Header.Get("Content-Disposition"), "-slides.pptx") {
+		t.Errorf("exact slides: %d slides, %d pictures, %s", slides, pics, resp.Header.Get("Content-Disposition"))
+	}
 	for _, bad := range []string{"format=svg", "format=pdf&frames=nope"} {
 		req, _ := http.NewRequest("GET", "http://vicent/api/projects/"+p.ID+"/export?"+bad, nil)
 		resp, _ := e.client.Do(req)

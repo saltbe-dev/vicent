@@ -5,7 +5,8 @@ import { exportURL, type ExportFormat } from "../lib/export";
 const FORMATS: { id: ExportFormat; name: string; hint: string }[] = [
   { id: "png", name: "PNG", hint: "An image per frame (a zip for several)" },
   { id: "pdf", name: "PDF", hint: "One document, a page per frame; text stays text" },
-  { id: "pptx", name: "PowerPoint", hint: "A slide per frame, its text editable" },
+  { id: "pptx", name: "PowerPoint", hint: "A slide per frame, its text editable (in a font every PowerPoint and Keynote has)" },
+  { id: "pptx-images", name: "Exact slides", hint: "PowerPoint with each slide the frame's image: exactly as designed, nothing to edit. For presenting." },
 ];
 
 /** Exporting frames to a file the browser downloads. */
@@ -23,7 +24,7 @@ export function Export(p: { project: string; name: string; frames: Frame[]; onCl
       const ids = p.frames.map((f) => f.id).filter((id) => chosen.includes(id));
       const res = await fetch(exportURL(p.project, format, ids, scale), { credentials: "same-origin" });
       if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? res.statusText);
-      const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? `${p.name}.${format}`;
+      const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? `${p.name}.${format === "pptx-images" ? "pptx" : format}`;
       const url = URL.createObjectURL(await res.blob());
       const a = document.createElement("a");
       a.href = url;
@@ -48,7 +49,7 @@ export function Export(p: { project: string; name: string; frames: Frame[]; onCl
         }}
       >
         <h2 className="mb-4 text-[15px] font-semibold">Export</h2>
-        <div className="mb-3 grid grid-cols-3 gap-2">
+        <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
           {FORMATS.map((f) => (
             <button key={f.id} type="button" aria-pressed={format === f.id} className="btn justify-center" onClick={() => setFormat(f.id)} title={f.hint}>
               {f.name}

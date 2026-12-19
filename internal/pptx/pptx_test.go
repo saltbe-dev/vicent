@@ -111,9 +111,14 @@ func TestDeck(t *testing.T) {
 			t.Errorf("slide 1 lacks %s", want)
 		}
 	}
-	// Every line is a box of one line that does not wrap.
-	if strings.Count(s1, `wrap="none"`) != 2 || strings.Contains(s1, `wrap="square"`) || strings.Count(s1, "<a:p>") != 2 {
+	// Every line is a box of its own that shrinks its text to fit, and
+	// does not depend on wrap="none" (Quick Look ignores it).
+	if strings.Contains(s1, `wrap="none"`) || strings.Count(s1, "<a:normAutofit/>") != 2 || strings.Count(s1, "<a:p>") != 2 {
 		t.Errorf("lines: %s", s1)
+	}
+	// Room beyond the line: 600px + 20% for the left-aligned one, from x.
+	if !strings.Contains(s1, `<a:off x="952500" y="767486"/><a:ext cx="6858000"`) {
+		t.Errorf("first box: %s", s1)
 	}
 	// The first line's box starts 1.2 em less Arial's descent (0.988 em)
 	// above its baseline: 128 - 47.424 = 80.576px, 767,486 EMU.
@@ -130,6 +135,45 @@ func TestDeck(t *testing.T) {
 	}
 	if !strings.Contains(parts["docProps/core.xml"], "<dc:title>Deck &amp; co</dc:title>") {
 		t.Error("title")
+	}
+}
+
+// A line wider in Arial than on the page gets a smaller size, no letter
+// spacing, and a box with room on both sides when it is centered.
+func TestFitsWiderFont(t *testing.T) {
+	var buf bytes.Buffer
+	err := Write(&buf, "x", []Slide{{PNG: tinyPNG(), Width: 960, Height: 540, Texts: []Text{
+		{X: 100, Y: 100, W: 200, H: 40, Baseline: 130, Align: "center", Runs: []Run{
+			{Text: "Cappuccino", Size: 32, Color: "000000", Font: "Inter, sans-serif", Width: 200, Safe: map[string]float64{"Arial": 250}},
+		}},
+		{X: 100, Y: 200, W: 100, H: 20, Baseline: 215, Align: "left", Runs: []Run{
+			{Text: "Unmeasured", Size: 16, Color: "000000", Font: "Inter", Width: 100},
+		}},
+	}}}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, _ := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	var s string
+	for _, f := range z.File {
+		if f.Name == "ppt/slides/slide1.xml" {
+			r, _ := f.Open()
+			b, _ := io.ReadAll(r)
+			s = string(b)
+		}
+	}
+	// 32px × 200/250 × 0.98 = 25.09px = 18.8pt; 16px ÷ 1.15 × 0.98 = 13.6px.
+	for _, want := range []string{`sz="1882" b="0"`, `sz="1023" b="0"`, `algn="ctr"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("lacks %s: %s", want, s)
+		}
+	}
+	if strings.Contains(s, " spc=") {
+		t.Error("letter spacing on a line that had to shrink")
+	}
+	// Centered: 40px of room, 20 on each side: x = 80px = 762000 EMU.
+	if !strings.Contains(s, `<a:off x="762000"`) {
+		t.Errorf("centered box: %s", s)
 	}
 }
 

@@ -29,7 +29,8 @@ const MaxExport = 40
 
 // export renders frames to a file the browser downloads: PNG (one frame,
 // or a zip), one PDF (a page per frame, text kept as text) or a PowerPoint
-// deck (a slide per frame, its text as editable text boxes).
+// deck (a slide per frame, its text as editable text boxes; or, for
+// pptx-images, each slide just the frame's picture, exact everywhere).
 func (s *Server) export(w http.ResponseWriter, r *http.Request) {
 	p, err := s.project(r.PathValue("id"))
 	if err != nil {
@@ -38,8 +39,8 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	format := q.Get("format")
-	if format != "png" && format != "pdf" && format != "pptx" {
-		writeErr(w, http.StatusBadRequest, errors.New("format must be png, pdf or pptx"))
+	if format != "png" && format != "pdf" && format != "pptx" && format != "pptx-images" {
+		writeErr(w, http.StatusBadRequest, errors.New("format must be png, pdf, pptx or pptx-images"))
 		return
 	}
 	scale := 1.0
@@ -141,6 +142,22 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ctype, name = "application/pdf", name+".pdf"
+	case "pptx-images":
+		// Exact slides: each the frame's picture, nothing to edit.
+		var slides []pptx.Slide
+		for _, f := range frames {
+			pic, err := se.PNG(sf(f), 2)
+			if err != nil {
+				s.fail(w, fmt.Errorf("frame %s: %w", f.ID, err))
+				return
+			}
+			slides = append(slides, pptx.Slide{PNG: pic, Width: f.Width, Height: f.Height})
+		}
+		if err := pptx.Write(&body, cfg.Name, slides, time.Now()); err != nil {
+			s.fail(w, err)
+			return
+		}
+		ctype, name = "application/vnd.openxmlformats-officedocument.presentationml.presentation", name+"-slides.pptx"
 	case "pptx":
 		var slides []pptx.Slide
 		for _, f := range frames {

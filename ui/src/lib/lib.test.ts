@@ -115,6 +115,7 @@ describe("export", () => {
     expect(exportURL("p1", "pdf", ["home", "slide-1"])).toBe("/api/projects/p1/export?format=pdf&frames=home%2Cslide-1");
     expect(exportURL("p1", "png", ["home"], 2)).toBe("/api/projects/p1/export?format=png&frames=home&scale=2");
     expect(exportURL("p1", "pptx", [], 2)).toBe("/api/projects/p1/export?format=pptx");
+    expect(exportURL("p1", "pptx-images", ["a"])).toBe("/api/projects/p1/export?format=pptx-images&frames=a");
   });
 });
 

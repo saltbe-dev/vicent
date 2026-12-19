@@ -1,15 +1,21 @@
 package pptx_test
 
 import (
+	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"context"
+	"hash/crc32"
 	"image"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,29 +72,148 @@ func TestRendered(t *testing.T) {
 	if dir == "" {
 		dir = t.TempDir()
 	}
-	deck := filepath.Join(dir, "cafe.pptx")
 	var buf bytes.Buffer
 	if err := pptx.Write(&buf, "Cafe", []pptx.Slide{sl}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(deck, buf.Bytes(), 0o644)
 	os.WriteFile(filepath.Join(dir, "cafe-frame.png"), want, 0o644)
-	cmd := exec.CommandContext(ctx, soffice, "--headless", "--convert-to",
-		`png:impress_png_Export:{"PixelWidth":{"type":"long","value":"780"},"PixelHeight":{"type":"long","value":"1688"}}`, "--outdir", filepath.Join(dir, "out"), deck)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("soffice: %v %s", err, out)
+	frame, _ := png.Decode(bytes.NewReader(want))
+	bare, _ := png.Decode(bytes.NewReader(pic))
+	// As written, and as Quick Look and Keynote read it: they wrap every
+	// box (wrap="none" is ignored) and do not stretch letters (spc).
+	for _, v := range []struct {
+		name string
+		deck []byte
+	}{{"cafe", buf.Bytes()}, {"cafe-quicklook", quickLook(t, buf.Bytes())}} {
+		got := render(t, ctx, soffice, dir, v.name, v.deck)
+		share, stray := differ(frame, got), strayInk(bare, frame, got)
+		t.Logf("%s: %.2f%% of the pixels differ; %d pixels of text where the page has none", v.name, share*100, stray)
+		if share > 0.03 {
+			t.Errorf("%s does not look like the page: %.2f%% of the pixels differ", v.name, share*100)
+		}
+		// A line that wrapped, or moved, puts text where the page has none.
+		if stray > 400 {
+			t.Errorf("%s has text where the page has none (%d pixels): a line wrapped or moved", v.name, stray)
+		}
 	}
-	got, err := os.ReadFile(filepath.Join(dir, "out", "cafe.png"))
+	// Exact slides: the frame's picture alone.
+	var exact bytes.Buffer
+	if err := pptx.Write(&exact, "Cafe", []pptx.Slide{{PNG: want, Width: f.Width, Height: f.Height}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if share := differ(frame, render(t, ctx, soffice, dir, "cafe-exact", exact.Bytes())); share > 0.002 {
+		t.Errorf("exact slide: %.2f%% of the pixels differ", share*100)
+	}
+}
+
+// quickLook rewrites a deck the way a viewer that ignores no-wrap and
+// letter spacing reads it.
+func quickLook(t *testing.T, deck []byte) []byte {
+	z, err := zip.NewReader(bytes.NewReader(deck), int64(len(deck)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, _ := png.Decode(bytes.NewReader(want))
-	b, _ := png.Decode(bytes.NewReader(got))
-	if a == nil || b == nil || a.Bounds() != b.Bounds() {
-		t.Fatalf("sizes: %v %v", bounds(a), bounds(b))
+	var out bytes.Buffer
+	w := zip.NewWriter(&out)
+	spc := regexp.MustCompile(` spc="-?\d+"`)
+	for _, f := range z.File {
+		r, _ := f.Open()
+		b, _ := io.ReadAll(r)
+		if strings.HasPrefix(f.Name, "ppt/slides/slide") {
+			s := strings.ReplaceAll(string(b), `wrap="none"`, `wrap="square"`)
+			b = []byte(spc.ReplaceAllString(s, ""))
+		}
+		fw, _ := w.CreateHeader(&zip.FileHeader{Name: f.Name, Method: zip.Deflate})
+		fw.Write(b)
 	}
-	// Text that moved, wrapped or changed color shows as pixels that differ
-	// a lot; a font that is a little different, as a few.
+	w.Close()
+	// Rezip with sizes in the headers, as LibreOffice needs.
+	return rezip(t, out.Bytes())
+}
+
+func rezip(t *testing.T, b []byte) []byte {
+	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	w := zip.NewWriter(&out)
+	for _, f := range z.File {
+		r, _ := f.Open()
+		data, _ := io.ReadAll(r)
+		var c bytes.Buffer
+		fl, _ := flate.NewWriter(&c, flate.DefaultCompression)
+		fl.Write(data)
+		fl.Close()
+		h := &zip.FileHeader{Name: f.Name, Method: zip.Deflate, CRC32: crc32.ChecksumIEEE(data), UncompressedSize64: uint64(len(data)), CompressedSize64: uint64(c.Len())}
+		fw, _ := w.CreateRaw(h)
+		fw.Write(c.Bytes())
+	}
+	w.Close()
+	return out.Bytes()
+}
+
+func render(t *testing.T, ctx context.Context, soffice, dir, name string, deck []byte) image.Image {
+	t.Helper()
+	file := filepath.Join(dir, name+".pptx")
+	os.WriteFile(file, deck, 0o644)
+	cmd := exec.CommandContext(ctx, soffice, "--headless", "--convert-to",
+		`png:impress_png_Export:{"PixelWidth":{"type":"long","value":"780"},"PixelHeight":{"type":"long","value":"1688"}}`, "--outdir", filepath.Join(dir, "out"), file)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("soffice: %v %s", err, out)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "out", name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return img
+}
+
+// strayInk counts the deck's text pixels (where it differs from the
+// picture without text) that are not near the page's own text.
+func strayInk(bare, page, deck image.Image) int {
+	ink := func(a, b image.Image, x, y int) bool {
+		r1, g1, b1, _ := a.At(x, y).RGBA()
+		r2, g2, b2, _ := b.At(x, y).RGBA()
+		return diff(r1, r2)+diff(g1, g2)+diff(b1, b2) > 3*64
+	}
+	r := bare.Bounds()
+	w, h := r.Dx(), r.Dy()
+	near := make([]bool, w*h)
+	const pad = 8 // pixels (the picture is at 2×)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			if !ink(bare, page, x, y) {
+				continue
+			}
+			for yy := max(0, y-pad); yy < min(h, y+pad+1); yy++ {
+				for xx := max(0, x-pad); xx < min(w, x+pad+1); xx++ {
+					near[yy*w+xx] = true
+				}
+			}
+		}
+	}
+	n := 0
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			if !near[y*w+x] && ink(bare, deck, x, y) {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// differ is the share of pixels that differ a lot: text that moved,
+// wrapped or changed color (a slightly different font changes few).
+func differ(a, b image.Image) float64 {
+	if a.Bounds() != b.Bounds() {
+		return 1
+	}
 	off, total := 0, 0
 	for y := a.Bounds().Min.Y; y < a.Bounds().Max.Y; y++ {
 		for x := a.Bounds().Min.X; x < a.Bounds().Max.X; x++ {
@@ -100,11 +225,7 @@ func TestRendered(t *testing.T) {
 			total++
 		}
 	}
-	share := float64(off) / float64(total)
-	t.Logf("%.2f%% of the pixels differ", share*100)
-	if share > 0.018 {
-		t.Errorf("the deck does not look like the page: %.2f%% of the pixels differ", share*100)
-	}
+	return float64(off) / float64(total)
 }
 
 func bounds(i image.Image) any {

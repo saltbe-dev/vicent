@@ -1,4 +1,4 @@
-export type ExportFormat = "png" | "pdf" | "pptx";
+export type ExportFormat = "png" | "pdf" | "pptx" | "pptx-images";
 
 /** The daemon's export of these frames (all when every frame is chosen). */
 export function exportURL(project: string, format: ExportFormat, frames: string[], scale: 1 | 2 = 1): string {

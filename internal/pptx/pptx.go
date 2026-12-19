@@ -28,8 +28,9 @@ type Slide struct {
 }
 
 // Text is one line of text on the frame, in CSS pixels, as the browser laid
-// it out. It goes in a box of one line that never wraps, so a title stays
-// on one line and nothing moves onto what is below it.
+// it out. It goes in a box of its own, wider than the line and with a font
+// size that fits it, so it stays one line even in viewers that wrap every
+// box (Quick Look, Keynote) and nothing moves onto what is below it.
 type Text struct {
 	X, Y, W, H float64
 	Baseline   float64 // where the line's baseline is
@@ -55,6 +56,13 @@ type Run struct {
 }
 
 const (
+	// Slack is the room a text box has beyond its line's width on the page
+	// (a share of it; at least one em).
+	Slack = 0.2
+	// unknownWidth is how much wider than on the page a run is taken to be
+	// when the browser could not measure it in the deck's font.
+	unknownWidth = 1.15
+
 	emuPerPx = 9525     // 914400 EMU per inch, 96 px per inch
 	maxEMU   = 51206400 // PowerPoint's largest slide side (56 in)
 	minEMU   = 914400   // and smallest (1 in)
@@ -219,6 +227,22 @@ func slideXML(s Slide, cx, cy int64) string {
 		if len(t.Runs) == 0 || t.W <= 0 || t.H <= 0 {
 			continue
 		}
+		// How wide the line is in the deck's fonts. Wider than on the page,
+		// it gets a smaller size: Quick Look and Keynote wrap every box, so
+		// a line that does not fit would break onto what is below it.
+		natural, known := 0.0, true
+		for _, r := range t.Runs {
+			if w, ok := r.Safe[Substitute(r.Font).Name]; ok && w > 0 {
+				natural += w
+			} else {
+				natural += r.Width * unknownWidth
+				known = false
+			}
+		}
+		fit := 1.0
+		if natural > t.W && natural > 0 {
+			fit = t.W / natural * 0.98
+		}
 		var runs strings.Builder
 		big, ascent := 0.0, 0.0
 		for _, r := range t.Runs {
@@ -227,10 +251,11 @@ func slideXML(s Slide, cx, cy int64) string {
 				continue
 			}
 			f := Substitute(r.Font)
-			if r.Size > big {
-				big, ascent = r.Size, f.Baseline()
+			size := r.Size * fit
+			if size > big {
+				big, ascent = size, f.Baseline()
 			}
-			sz := clampInt(int(math.Round(r.Size*pt*100)), 100, 400000)
+			sz := clampInt(int(math.Round(size*pt*100)), 100, 400000)
 			fmt.Fprintf(&runs, `<a:r><a:rPr lang="en-US" sz="%d" b="%d" i="%d"`, sz, boolInt(r.Bold), boolInt(r.Italic))
 			if r.Underline {
 				runs.WriteString(` u="sng"`)
@@ -238,14 +263,14 @@ func slideXML(s Slide, cx, cy int64) string {
 			if r.Strike {
 				runs.WriteString(` strike="sngStrike"`)
 			}
-			// Spaced so the run is as wide as on the page: the deck's font
-			// is not the page's, and the next run must start where it did.
-			if w, ok := r.Safe[f.Name]; ok && w > 0 && r.Width > 0 {
+			// A line narrower in the deck's font is spaced out to the page's
+			// width, so the next run starts where it did; viewers that
+			// ignore the spacing only show it a little narrower.
+			if w, ok := r.Safe[f.Name]; ok && known && fit == 1 && w > 0 && r.Width > w {
 				n := float64(utf8.RuneCountInString(text))
-				extra := (r.Width - w) / n
-				extra = math.Max(-r.Size*0.12, math.Min(r.Size*0.25, extra))
+				extra := math.Min(r.Size*0.25, (r.Width-w)/n)
 				if spc := int(math.Round(extra * pt * 100)); spc != 0 {
-					fmt.Fprintf(&runs, ` spc="%d"`, clampInt(spc, -400000, 400000))
+					fmt.Fprintf(&runs, ` spc="%d"`, clampInt(spc, 0, 400000))
 				}
 			}
 			runs.WriteString(` dirty="0">`)
@@ -269,17 +294,27 @@ func slideXML(s Slide, cx, cy int64) string {
 			algn = "l"
 		}
 		// The box starts where the deck's font puts its baseline on the
-		// page's; it is the line's own width and does not wrap.
+		// page's. It is wider than the line (room on the side the text
+		// grows to), and shrinks its text if a viewer still finds it short.
 		top := t.Y
 		if t.Baseline > 0 && ascent > 0 {
 			top = t.Baseline - ascent*big
 		}
-		px, py := at(t.X, top)
+		slack := math.Max(t.W*Slack, big)
+		x := t.X
+		switch algn {
+		case "ctr":
+			x -= slack / 2
+		case "r":
+			x -= slack
+		}
+		h := math.Max(t.H, t.Baseline-top+big*0.3)
+		px, py := at(x, top)
 		fmt.Fprintf(&b, `<p:sp><p:nvSpPr><p:cNvPr id="%d" name="Text %d"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>`+
 			`<p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>`+
-			`<p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="0" anchor="t"><a:noAutofit/></a:bodyPr><a:lstStyle/>`+
+			`<p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="0" anchor="t"><a:normAutofit/></a:bodyPr><a:lstStyle/>`+
 			`<a:p><a:pPr algn="%s"><a:lnSpc><a:spcPct val="100000"/></a:lnSpc><a:spcBef><a:spcPts val="0"/></a:spcBef><a:spcAft><a:spcPts val="0"/></a:spcAft></a:pPr>%s</a:p></p:txBody></p:sp>`,
-			id, id-2, px, py, int64(t.W*k), int64(math.Max(t.H, t.Baseline-top+big*0.25)*k), algn, runs.String())
+			id, id-2, px, py, int64((t.W+slack)*k), int64(h*k), algn, runs.String())
 		id++
 	}
 	b.WriteString(`</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`)

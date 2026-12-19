@@ -56,7 +56,9 @@ components in `src/components` and the frames that use each; select an element a
 **Make a component** to turn it into one. **Export** renders frames to PNG (1× or 2×), one
 PDF (a page per frame, text kept as text) or a PowerPoint deck (a slide per frame, with its
 text as editable text boxes over the picture: each line where the page has it, in a font
-every PowerPoint and Keynote has, spaced to the page's width). **+ Frame → From Figma** rebuilds a Figma
+every PowerPoint and Keynote has, a box with room to spare, its size cut down when that font
+runs wider than the page's), or as exact slides (each slide only the frame's picture, for
+presenting). **+ Frame → From Figma** rebuilds a Figma
 frame (paste its link) with the project's components and tokens, through the Figma MCP
 server in your own Claude Code; Vicent never sees your Figma sign-in.
 
