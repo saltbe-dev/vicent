@@ -28,17 +28,54 @@ export function zoomAt(v: View, factor: number, px: number, py: number): View {
   return { zoom, x: px - (px - v.x) * k, y: py - (py - v.y) * k };
 }
 
-/** The view that shows every rect (and their labels) inside the viewport. */
-export function fit(rects: Rect[], vw: number, vh: number, pad = 48, label = 28): View {
-  if (!rects.length || vw <= 0 || vh <= 0) return { x: pad, y: pad, zoom: 0.5 };
+/**
+ * The view that shows every rect (and their labels) inside area, the part
+ * of the canvas that can be seen (in canvas coordinates).
+ */
+export function fit(rects: Rect[], area: Rect, pad = 48, label = 28): View {
+  if (!rects.length || area.width <= 0 || area.height <= 0) return { x: area.x + pad, y: area.y + pad, zoom: 0.5 };
   const minX = Math.min(...rects.map((r) => r.x));
   const minY = Math.min(...rects.map((r) => r.y)) - label;
   const maxX = Math.max(...rects.map((r) => r.x + r.width));
   const maxY = Math.max(...rects.map((r) => r.y + r.height));
   const w = maxX - minX;
   const h = maxY - minY;
-  const zoom = clampZoom(Math.min((vw - 2 * pad) / w, (vh - 2 * pad) / h, 1));
-  return { zoom, x: (vw - w * zoom) / 2 - minX * zoom, y: (vh - h * zoom) / 2 - minY * zoom };
+  const zoom = clampZoom(Math.min((area.width - 2 * pad) / w, (area.height - 2 * pad) / h, 1));
+  return {
+    zoom,
+    x: area.x + (area.width - w * zoom) / 2 - minX * zoom,
+    y: area.y + (area.height - h * zoom) / 2 - minY * zoom,
+  };
+}
+
+/** Zooms by factor around the middle of area. */
+export function zoomIn(v: View, factor: number, area: Rect): View {
+  return zoomAt(v, factor, area.x + area.width / 2, area.y + area.height / 2);
+}
+
+/**
+ * The part of box that panels docked on its left or right side leave
+ * uncovered, in box coordinates. Rects are in page coordinates.
+ */
+export function openArea(box: Rect, covers: Rect[]): Rect {
+  let left = box.x;
+  let right = box.x + box.width;
+  for (const c of covers) {
+    if (c.width <= 0 || c.height <= 0) continue;
+    // Only panels that cover most of the box's height.
+    const overlapY = Math.min(c.y + c.height, box.y + box.height) - Math.max(c.y, box.y);
+    if (overlapY < box.height / 2) continue;
+    if (c.x < right && c.x + c.width >= right) right = Math.max(left, c.x);
+    else if (c.x <= left && c.x + c.width > left) left = Math.min(right, c.x + c.width);
+  }
+  return { x: left - box.x, y: 0, width: right - left, height: box.height };
+}
+
+/** Whether a world rect is entirely inside area. */
+export function inside(r: Rect, v: View, area: Rect): boolean {
+  const x = r.x * v.zoom + v.x;
+  const y = r.y * v.zoom + v.y;
+  return x >= area.x && y >= area.y && x + r.width * v.zoom <= area.x + area.width && y + r.height * v.zoom <= area.y + area.height;
 }
 
 /** Whether a world rect can be seen in the viewport. */

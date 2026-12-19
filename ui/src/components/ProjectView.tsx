@@ -287,7 +287,7 @@ export function ProjectView({ id }: { id: string }) {
             </p>
           )}
         </div>
-        <aside className={`flex min-h-0 w-full flex-col border-l border-[var(--line)] bg-[var(--panel)] md:w-[380px] ${panel ? "" : "hidden md:flex"}`}>
+        <aside data-canvas-cover className={`flex min-h-0 w-full flex-col border-l border-[var(--line)] bg-[var(--panel)] md:w-[380px] ${panel ? "" : "hidden md:flex"}`}>
           <nav className="flex border-b border-[var(--line)]">
             {(["chat", "history"] as const).map((t) => (
               <button

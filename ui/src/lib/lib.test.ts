@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fit, visible, zoomAt } from "./canvas";
+import { fit, inside, openArea, visible, zoomAt, zoomIn } from "./canvas";
 import { actionOf, lastUndoable } from "./history";
 import { readPick, sourceOf } from "./pick";
 import type { HistoryEntry } from "./api";
@@ -12,17 +12,50 @@ describe("canvas", () => {
     expect((100 - v.x) / v.zoom).toBe(100);
   });
   it("fits every frame", () => {
+    const area = { x: 0, y: 0, width: 1000, height: 800 };
     const v = fit(
       [
         { x: 0, y: 0, width: 390, height: 844 },
         { x: 470, y: 0, width: 390, height: 844 },
       ],
-      1000,
-      800,
+      area,
     );
     expect(v.zoom).toBeLessThan(1);
     expect(visible({ x: 470, y: 0, width: 390, height: 844 }, v, 1000, 800, 0)).toBe(true);
     expect(visible({ x: 99999, y: 0, width: 10, height: 10 }, v, 1000, 800)).toBe(false);
+  });
+  const five = [0, 1, 2, 3, 4].map((i) => ({ x: i * 470, y: 0, width: 390, height: 844 }));
+  it("fits and zooms in the part of the canvas a panel leaves open", () => {
+    // A 1400×900 canvas with the 380px chat panel over its right side.
+    const box = { x: 0, y: 50, width: 1400, height: 900 };
+    const area = openArea(box, [{ x: 1020, y: 50, width: 380, height: 900 }]);
+    expect(area).toEqual({ x: 0, y: 0, width: 1020, height: 900 });
+    let v = fit(five, area);
+    for (const f of five) expect(inside(f, v, area)).toBe(true);
+    // The fifth screen is not under the panel.
+    expect(inside(five[4], v, { x: 0, y: 0, width: 1400, height: 900 })).toBe(true);
+    // Zooming keeps the middle of the open area where it was.
+    const mid = { x: (510 - v.x) / v.zoom, y: (450 - v.y) / v.zoom };
+    v = zoomIn(v, 1.25, area);
+    expect((510 - v.x) / v.zoom).toBeCloseTo(mid.x);
+    expect((450 - v.y) / v.zoom).toBeCloseTo(mid.y);
+    v = zoomIn(v, 1 / 1.25, area);
+    for (const f of five) expect(inside(f, v, area)).toBe(true);
+  });
+  it("finds the open area", () => {
+    const box = { x: 100, y: 0, width: 1000, height: 800 };
+    // A panel beside the canvas covers nothing.
+    expect(openArea(box, [{ x: 1100, y: 0, width: 380, height: 800 }])).toEqual({ x: 0, y: 0, width: 1000, height: 800 });
+    // Left and right panels; a small popup is ignored.
+    expect(
+      openArea(box, [
+        { x: 0, y: 0, width: 300, height: 800 },
+        { x: 900, y: 0, width: 400, height: 800 },
+        { x: 500, y: 600, width: 300, height: 100 },
+      ]),
+    ).toEqual({ x: 200, y: 0, width: 600, height: 800 });
+    // Hidden panels count for nothing.
+    expect(openArea(box, [{ x: 0, y: 0, width: 0, height: 0 }]).width).toBe(1000);
   });
 });
 

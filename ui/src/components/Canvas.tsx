@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import type { Frame } from "../lib/api";
-import { fit, visible, zoomAt, type View } from "../lib/canvas";
+import { fit, inside, openArea, visible, zoomAt, zoomIn, type Rect, type View } from "../lib/canvas";
 
 /** The sandbox of a frame: the page runs, but cannot reach the UI around it. */
 const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads";
@@ -44,9 +44,19 @@ export function Canvas(p: Props) {
     return () => ro.disconnect();
   }, []);
 
+  // The part of the canvas that can be seen: panels marked
+  // data-canvas-cover (the chat) may lie over it.
+  const area = useCallback((): Rect => {
+    const el = box.current;
+    if (!el) return { x: 0, y: 0, width: 0, height: 0 };
+    const b = el.getBoundingClientRect();
+    const covers = [...document.querySelectorAll("[data-canvas-cover]")].map((c) => c.getBoundingClientRect());
+    return openArea({ x: b.left, y: b.top, width: b.width, height: b.height }, covers);
+  }, []);
+
   const doFit = useCallback(() => {
-    if (size.w) setView(fit(p.frames, size.w, size.h));
-  }, [p.frames, size]);
+    if (size.w) setView(fit(p.frames, area()));
+  }, [p.frames, size, area]);
 
   // Fit once the frames and the size are known, and on request.
   useEffect(() => {
@@ -60,9 +70,21 @@ export function Canvas(p: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.fitSignal]);
   useEffect(() => {
-    if (p.zoomSignal.n) setView((v) => zoomAt(v, p.zoomSignal.factor, size.w / 2, size.h / 2));
+    if (p.zoomSignal.n) setView((v) => zoomIn(v, p.zoomSignal.factor, area()));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.zoomSignal.n]);
+  // New frames (the agent made screens) that land out of sight bring every
+  // frame into view.
+  const known = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const ids = new Set(p.frames.map((f) => f.id));
+    const before = known.current;
+    known.current = ids;
+    if (!before || !fitted.current || !size.w) return;
+    const added = p.frames.filter((f) => !before.has(f.id));
+    if (added.length && added.some((f) => !inside(f, view, area()))) doFit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.frames]);
   const onZoom = useRef(p.onZoom);
   onZoom.current = p.onZoom;
   useEffect(() => {
