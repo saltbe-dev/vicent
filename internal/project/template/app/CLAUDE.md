@@ -5,6 +5,7 @@ running live. What you change in the code is what the person sees.
 
 - `vicent.json` lists the frames (id, name, path, size, place on the canvas). Change it
   only through the Vicent tools (`add_frame`, `update_frame`, `remove_frame`).
+  `screenshot_frames` shows how frames render, at their real size.
 - `src/frames/<id>.tsx` is the page of frame `<id>` (shown at `/frames/<id>`).
 - `src/components/` holds the shared components. A change asked for "every screen" or for
   a kind of element (all primary buttons) belongs in the component, not in each frame.

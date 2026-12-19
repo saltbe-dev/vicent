@@ -31,6 +31,8 @@ name ([TRADEMARKS.md](TRADEMARKS.md)).
 
 Needs Go, Node 24, pnpm, git, and [Claude Code](https://code.claude.com) signed in on this
 computer (Vicent runs your own CLI; it never uses your subscription's token itself).
+A Chromium-based browser (Chrome, Chromium, Edge or Brave) lets the agent see the frames
+it renders.
 
 ```sh
 pnpm install && pnpm build                  # the UI, into internal/web/ui
@@ -58,7 +60,9 @@ VICENT_DEV_DAEMON=http://127.0.0.1:7633 pnpm dev   # UI with hot reload, against
 ```
 
 `VICENT_DATA_DIR` moves all state; `VICENT_CLAUDE_BIN` picks the Claude Code binary;
-`VICENT_LISTEN` the web address (127.0.0.1 only for now).
+`VICENT_LISTEN` the web address (127.0.0.1 only for now); `VICENT_BROWSER` the browser
+that renders frames to images (`VICENT_BROWSER_NO_SANDBOX=1` only in containers that
+cannot give it a sandbox). Without a browser, the screenshot test is skipped.
 
 ## Layout
 
@@ -69,7 +73,8 @@ internal/project        vicent.json (frames), the app template, the Vite plugin 
 internal/devserver      each project's dev server: install, start on a free port, stop
 internal/preview        each project's preview origin; injects Brine's Select (brine/pick.js)
 internal/agent          one headless Claude Code run per request, with the Vicent MCP
-internal/mcpserver      the Vicent MCP server (frame tools), talking to the daemon
+internal/mcpserver      the Vicent MCP server (frame tools, screenshots), talking to the daemon
+internal/shot           renders frames to images in a headless browser, at their sizes
 internal/gitx           a commit per change, undo by revert, the .git guard
 internal/folders        the allowed-folders rule
 ui/                     the web UI (Vite, React, Tailwind): canvas, Select, chat, history
@@ -88,4 +93,7 @@ docs/                   the plan
 - Each project's preview has its own origin, may be framed only by the UI, never gets the
   UI's cookie, and cannot install a service worker. Messages from a frame are untrusted
   and checked again by the core.
+- The agent's screenshots render only frames on the canvas, from the project's own preview:
+  the browser may load nothing but the preview's origin (every request is checked), cannot
+  open pop-ups or download, and keeps its temporary profile in Vicent's data folder.
 - The web UI answers only `127.0.0.1`/`localhost`, and changes only from its own origin.

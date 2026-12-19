@@ -4,8 +4,11 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image/png"
 	"io"
 	"os"
 	"os/exec"
@@ -71,6 +74,21 @@ func main() {
 		tool("mcp__vicent__add_frame", map[string]any{"id": "login"})
 		_ = out
 	}
+	if strings.Contains(prompt, "SCREENSHOT") {
+		args := map[string]any{}
+		if strings.Contains(prompt, "SCREENSHOT login") {
+			args["ids"] = []string{"login"}
+		}
+		if strings.Contains(prompt, "SCREENSHOT bad") {
+			args["ids"] = []string{"../../folders"}
+		}
+		out, err := mcpCall(mcpConfig, "screenshot_frames", args)
+		if err != nil {
+			out = "ERROR " + err.Error()
+		}
+		tool("mcp__vicent__screenshot_frames", args)
+		emit(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": "SEEN " + out}}}})
+	}
 	if strings.Contains(prompt, "FAIL") {
 		emit(map[string]any{"type": "result", "subtype": "success", "is_error": true, "result": "it failed", "session_id": session})
 		return
@@ -121,15 +139,33 @@ func mcpCall(config, name string, args map[string]any) (string, error) {
 		Result struct {
 			IsError bool `json:"isError"`
 			Content []struct {
-				Text string `json:"text"`
+				Type     string `json:"type"`
+				Text     string `json:"text"`
+				Data     string `json:"data"`
+				MimeType string `json:"mimeType"`
 			} `json:"content"`
 		} `json:"result"`
 	}
 	_ = json.Unmarshal(sc.Bytes(), &resp)
-	text := ""
-	if len(resp.Result.Content) > 0 {
-		text = resp.Result.Content[0].Text
+	// Text as it is; an image as its size and the color of its middle.
+	var parts []string
+	for _, c := range resp.Result.Content {
+		switch c.Type {
+		case "text":
+			parts = append(parts, c.Text)
+		case "image":
+			b, _ := base64.StdEncoding.DecodeString(c.Data)
+			img, err := png.Decode(bytes.NewReader(b))
+			if err != nil || c.MimeType != "image/png" {
+				parts = append(parts, "[bad image]")
+				continue
+			}
+			sz := img.Bounds().Size()
+			r, g, bl, _ := img.At(sz.X/2, sz.Y-2).RGBA()
+			parts = append(parts, fmt.Sprintf("[png %dx%d rgb(%d,%d,%d)]", sz.X, sz.Y, r>>8, g>>8, bl>>8))
+		}
 	}
+	text := strings.Join(parts, " ")
 	if resp.Result.IsError {
 		return "", fmt.Errorf("tool error: %s", text)
 	}

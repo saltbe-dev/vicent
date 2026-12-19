@@ -30,6 +30,7 @@ import (
 	"github.com/saltbe-dev/vicent/internal/events"
 	"github.com/saltbe-dev/vicent/internal/mcpserver"
 	"github.com/saltbe-dev/vicent/internal/paths"
+	"github.com/saltbe-dev/vicent/internal/shot"
 	"github.com/saltbe-dev/vicent/internal/state"
 )
 
@@ -127,6 +128,7 @@ func up(args []string) error {
 	}
 	runner := &agent.Runner{Bin: envOr("VICENT_CLAUDE_BIN", "claude"), Self: self, RunsDir: paths.Runs(dir)}
 	srv := api.New(st, events.New(), runner, key, log)
+	srv.Shooter = &shot.Shooter{TempDir: filepath.Join(dir, "tmp"), NoSandbox: os.Getenv("VICENT_BROWSER_NO_SANDBOX") == "1"}
 
 	wl, err := net.Listen("tcp", *listen)
 	if err != nil {

@@ -23,6 +23,7 @@ import (
 	"github.com/saltbe-dev/vicent/internal/gitx"
 	"github.com/saltbe-dev/vicent/internal/paths"
 	"github.com/saltbe-dev/vicent/internal/project"
+	"github.com/saltbe-dev/vicent/internal/shot"
 	"github.com/saltbe-dev/vicent/internal/state"
 )
 
@@ -33,6 +34,7 @@ type env struct {
 	client *http.Client
 	work   string
 	data   string
+	bin    string
 }
 
 func build(t *testing.T, pkg, out string) {
@@ -64,6 +66,7 @@ func newEnv(t *testing.T) *env {
 	bin := t.TempDir()
 	build(t, "github.com/saltbe-dev/vicent/cmd/vicent", filepath.Join(bin, "vicent"))
 	build(t, "github.com/saltbe-dev/vicent/internal/api/testdata/fakeclaude", filepath.Join(bin, "claude"))
+	build(t, "github.com/saltbe-dev/vicent/internal/api/testdata/fakedev", filepath.Join(bin, "fakedev"))
 
 	st, err := state.Open(paths.State(data))
 	if err != nil {
@@ -73,6 +76,7 @@ func newEnv(t *testing.T) *env {
 	runner := &agent.Runner{Bin: filepath.Join(bin, "claude"), Self: filepath.Join(bin, "vicent"), RunsDir: paths.Runs(data)}
 	srv := api.New(st, hub, runner, bytes.Repeat([]byte{7}, 32), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	srv.Port = 7633
+	srv.Shooter = &shot.Shooter{TempDir: filepath.Join(data, "tmp"), NoSandbox: os.Getenv("VICENT_BROWSER_NO_SANDBOX") == "1"}
 	ln, err := net.Listen("unix", paths.Socket(data))
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +90,7 @@ func newEnv(t *testing.T) *env {
 	}}}
 	work := t.TempDir()
 	work, _ = filepath.EvalSymlinks(work)
-	return &env{t: t, srv: srv, hub: hub, client: client, work: work, data: data}
+	return &env{t: t, srv: srv, hub: hub, client: client, work: work, data: data, bin: bin}
 }
 
 func (e *env) do(method, path string, body any, out any) int {
@@ -513,5 +517,57 @@ func TestInstallIsNotAnOutsideChange(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	if dirty, _ := gitx.Dirty(context.Background(), q.Dir); !dirty || len(e.history(q.ID)) != 1 {
 		t.Errorf("someone else's change was recorded: %+v", e.history(q.ID))
+	}
+}
+
+// The agent sees the frames it made, at their sizes, through the Vicent
+// MCP, from the project's own preview.
+func TestAgentScreenshotsFrames(t *testing.T) {
+	if shot.Find() == "" {
+		t.Skip("no browser (set VICENT_BROWSER)")
+	}
+	e := newEnv(t)
+	p := e.newProject()
+	cfg, _ := project.Load(p.Dir)
+	cfg.Dev.Command = []string{filepath.Join(e.bin, "fakedev")}
+	cfg.Frames = append(cfg.Frames, project.Frame{ID: "login", Name: "Login", Path: "/frames/login", Width: 1440, Height: 900, X: 500})
+	project.Save(p.Dir, cfg)
+	gitx.Commit(context.Background(), p.Dir, "test setup", "")
+
+	seen := func(text string) string {
+		t.Helper()
+		if end := e.ask(p.ID, map[string]any{"text": text}); end["state"] != "done" {
+			t.Fatalf("run: %v", end)
+		}
+		var chat struct {
+			Messages []agent.Message `json:"messages"`
+		}
+		e.do("GET", "/api/projects/"+p.ID+"/chat", nil, &chat)
+		for i := len(chat.Messages) - 1; i >= 0; i-- {
+			if m := chat.Messages[i].Text; strings.HasPrefix(m, "SEEN ") {
+				return m
+			}
+		}
+		t.Fatal("no answer from the tool")
+		return ""
+	}
+	all := seen("SCREENSHOT every frame")
+	for _, want := range []string{`Frame "Home" (home, 390×844):`, "[png 390x844 rgb(0,0,255)]", `Frame "Login" (login, 1440×900):`, "[png 1440x900 rgb(0,0,255)]"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("all frames: lacks %q: %s", want, all)
+		}
+	}
+	if one := seen("SCREENSHOT login"); strings.Contains(one, "390x844") || !strings.Contains(one, "1440x900") {
+		t.Errorf("one frame: %s", one)
+	}
+	if bad := seen("SCREENSHOT bad"); !strings.Contains(bad, "ERROR") || strings.Contains(bad, "png") {
+		t.Errorf("a bad id: %s", bad)
+	}
+	if c := e.do("GET", "/api/projects/"+p.ID+"/shots?frames=nope", nil, nil); c != 404 {
+		t.Errorf("unknown frame: %d", c)
+	}
+	// Taking pictures changes nothing in the project.
+	if dirty, _ := gitx.Dirty(context.Background(), p.Dir); dirty {
+		t.Error("the project changed")
 	}
 }

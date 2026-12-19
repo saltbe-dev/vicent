@@ -12,6 +12,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -49,7 +51,6 @@ type rpcResp struct {
 // Serve reads requests from in and writes answers to out until in ends.
 func (s *Server) Serve(in io.Reader, out io.Writer) error {
 	s.client = &http.Client{
-		Timeout: 30 * time.Second,
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, "unix", s.Socket)
@@ -109,6 +110,13 @@ func (s *Server) handle(req rpcReq) (any, *rpcErr) {
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			return nil, &rpcErr{-32602, "bad params"}
 		}
+		if p.Name == "screenshot_frames" {
+			content, err := s.screenshots(p.Arguments)
+			if err != nil {
+				return map[string]any{"content": []any{map[string]any{"type": "text", "text": err.Error()}}, "isError": true}, nil
+			}
+			return map[string]any{"content": content}, nil
+		}
 		text, err := s.call(p.Name, p.Arguments)
 		if err != nil {
 			return map[string]any{"content": []any{map[string]any{"type": "text", "text": err.Error()}}, "isError": true}, nil
@@ -151,6 +159,11 @@ var tools = []map[string]any{
 		"inputSchema": obj(map[string]any{"id": idProp, "name": nameProp, "preset": presetProp, "width": intProp("Width."), "height": intProp("Height."), "path": pathProp, "x": intProp("Canvas x."), "y": intProp("Canvas y.")}, "id"),
 	},
 	{
+		"name":        "screenshot_frames",
+		"description": "See frames as they render now: one PNG per frame at the frame's real size (CSS pixels), from this project's live preview. Name frames by id, or leave ids out for every frame (at most 12).",
+		"inputSchema": obj(map[string]any{"ids": map[string]any{"type": "array", "items": idProp, "maxItems": 12, "description": "Frame ids. Leave out for every frame."}}),
+	},
+	{
 		"name":        "remove_frame",
 		"description": "Remove a frame from the canvas. Its page file stays; delete it yourself if it is no longer used.",
 		"inputSchema": obj(map[string]any{"id": idProp}, "id"),
@@ -165,7 +178,10 @@ func (s *Server) call(name string, args json.RawMessage) (string, error) {
 		}
 	}
 	id, _ := a["id"].(string)
-	base := "/api/projects/" + s.Project + "/frames"
+	if id != "" && !frameID.MatchString(id) {
+		return "", fmt.Errorf("bad frame id %q", id)
+	}
+	base := "/api/projects/" + url.PathEscape(s.Project) + "/frames"
 	switch name {
 	case "list_frames":
 		return s.do(http.MethodGet, base, nil)
@@ -186,31 +202,88 @@ func (s *Server) call(name string, args json.RawMessage) (string, error) {
 	return "", fmt.Errorf("unknown tool %s", name)
 }
 
+var frameID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+
+// screenshots asks the daemon to render frames and returns them as MCP
+// content: a line about each frame, then its image.
+func (s *Server) screenshots(args json.RawMessage) ([]any, error) {
+	var a struct {
+		IDs []string `json:"ids"`
+	}
+	if len(args) > 0 {
+		if err := json.Unmarshal(args, &a); err != nil {
+			return nil, fmt.Errorf("bad arguments")
+		}
+	}
+	for _, id := range a.IDs {
+		if !frameID.MatchString(id) {
+			return nil, fmt.Errorf("bad frame id %q", id)
+		}
+	}
+	path := "/api/projects/" + url.PathEscape(s.Project) + "/shots"
+	if len(a.IDs) > 0 {
+		path += "?frames=" + url.QueryEscape(strings.Join(a.IDs, ","))
+	}
+	b, err := s.request(http.MethodGet, path, nil, 4*time.Minute, 64<<20)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Shots []struct {
+			ID     string `json:"id"`
+			Name   string `json:"name"`
+			Width  int    `json:"width"`
+			Height int    `json:"height"`
+			PNG    string `json:"png"`
+		} `json:"shots"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, err
+	}
+	if len(out.Shots) == 0 {
+		return []any{map[string]any{"type": "text", "text": "There are no frames on the canvas."}}, nil
+	}
+	var content []any
+	for _, sh := range out.Shots {
+		content = append(content,
+			map[string]any{"type": "text", "text": fmt.Sprintf("Frame %q (%s, %d×%d):", sh.Name, sh.ID, sh.Width, sh.Height)},
+			map[string]any{"type": "image", "data": sh.PNG, "mimeType": "image/png"})
+	}
+	return content, nil
+}
+
 func (s *Server) do(method, path string, body any) (string, error) {
+	b, err := s.request(method, path, body, 30*time.Second, 1<<20)
+	return string(b), err
+}
+
+func (s *Server) request(method, path string, body any, timeout time.Duration, limit int64) ([]byte, error) {
 	var r io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
 		r = bytes.NewReader(b)
 	}
-	req, err := http.NewRequest(method, "http://vicent"+path, r)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, "http://vicent"+path, r)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("Vicent is not running: %v", err)
+		return nil, fmt.Errorf("Vicent is not running: %v", err)
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if resp.StatusCode >= 300 {
 		var e struct {
 			Error string `json:"error"`
 		}
 		if json.Unmarshal(b, &e) == nil && e.Error != "" {
-			return "", fmt.Errorf("%s", e.Error)
+			return nil, fmt.Errorf("%s", e.Error)
 		}
-		return "", fmt.Errorf("%s", strings.TrimSpace(string(b)))
+		return nil, fmt.Errorf("%s", strings.TrimSpace(string(b)))
 	}
-	return string(b), nil
+	return b, nil
 }

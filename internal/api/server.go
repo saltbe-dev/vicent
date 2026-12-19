@@ -21,6 +21,7 @@ import (
 
 	"github.com/saltbe-dev/vicent/internal/agent"
 	"github.com/saltbe-dev/vicent/internal/events"
+	"github.com/saltbe-dev/vicent/internal/shot"
 	"github.com/saltbe-dev/vicent/internal/state"
 	"github.com/saltbe-dev/vicent/internal/web"
 )
@@ -33,7 +34,9 @@ type Server struct {
 	Store  *state.Store
 	Hub    *events.Hub
 	Runner *agent.Runner
-	Log    *slog.Logger
+	// Shooter renders frames to images (nil: no browser).
+	Shooter *shot.Shooter
+	Log     *slog.Logger
 	// Key signs the UI in: the sign-in link carries it, the cookie is
 	// derived from it.
 	Key []byte
@@ -76,6 +79,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects/{id}/frames", s.addFrame)
 	mux.HandleFunc("PATCH /api/projects/{id}/frames/{fid}", s.updateFrame)
 	mux.HandleFunc("DELETE /api/projects/{id}/frames/{fid}", s.removeFrame)
+	mux.HandleFunc("GET /api/projects/{id}/shots", s.shots)
 	mux.HandleFunc("POST /api/projects/{id}/ask", s.ask)
 	mux.HandleFunc("POST /api/projects/{id}/cancel", s.cancel)
 	mux.HandleFunc("GET /api/projects/{id}/chat", s.getChat)
