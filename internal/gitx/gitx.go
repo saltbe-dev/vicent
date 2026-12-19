@@ -48,15 +48,24 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 		"-c", "commit.gpgsign=false",
 		"-c", "core.quotePath=false",
 	}
-	cmd := exec.CommandContext(ctx, "git", append(base, args...)...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := cmd.Run(); err != nil {
+	for try := 0; ; try++ {
+		cmd := exec.CommandContext(ctx, "git", append(base, args...)...)
+		cmd.Dir = dir
+		// Reading (status) takes no lock, so it never makes a write fail.
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_OPTIONAL_LOCKS=0")
+		var out, errb bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &errb
+		err := cmd.Run()
+		if err == nil {
+			return out.String(), nil
+		}
+		// Another git (an editor's) holds the index for a moment: wait.
+		if strings.Contains(errb.String(), "index.lock") && try < 20 && ctx.Err() == nil {
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
 		return out.String(), fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(errb.String()))
 	}
-	return out.String(), nil
 }
 
 // identity is used when the person has no git identity of their own.
@@ -101,7 +110,7 @@ func Commit(ctx context.Context, dir, subject, body string) (string, error) {
 	args := append(identity(ctx, dir), "commit", "-q", "--no-verify", "-F", "-")
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=" + emptyHooks, "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false"}, args...)...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
 	cmd.Stdin = strings.NewReader(msg)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git commit: %w: %s", err, strings.TrimSpace(string(out)))

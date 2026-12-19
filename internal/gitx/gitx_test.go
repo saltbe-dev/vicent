@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestRevertConflict(t *testing.T) {
@@ -67,5 +68,31 @@ func TestGuard(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, ".git", "hooks", "pre-commit"), []byte("#!/bin/sh\n"), 0o755)
 	if err := g.Check(dir); err != ErrTampered {
 		t.Fatalf("a new hook: %v", err)
+	}
+}
+
+// Another git holding the index for a moment does not make a change fail.
+func TestWaitsForIndexLock(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GIT_AUTHOR_NAME", "T")
+	t.Setenv("GIT_AUTHOR_EMAIL", "t@example.com")
+	t.Setenv("GIT_COMMITTER_NAME", "T")
+	t.Setenv("GIT_COMMITTER_EMAIL", "t@example.com")
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a"), 0o644)
+	if _, err := Init(context.Background(), dir, "start"); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("b"), 0o644)
+	lock := filepath.Join(dir, ".git", "index.lock")
+	os.WriteFile(lock, nil, 0o644)
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		os.Remove(lock)
+	}()
+	if err := Amend(context.Background(), dir, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if dirty, _ := Dirty(context.Background(), dir); dirty {
+		t.Error("not amended")
 	}
 }
