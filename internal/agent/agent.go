@@ -32,6 +32,9 @@ type Result struct {
 	Session string
 	Text    string
 	CostUSD float64
+	// Shown is true when Text was already emitted as the run's last text
+	// message: Claude Code repeats its final answer in the result.
+	Shown bool
 }
 
 // Runner starts runs.
@@ -157,6 +160,7 @@ type Parsed struct {
 // Parse reads Claude Code's stream-json output.
 func Parse(r io.Reader, dir string, emit func(Message)) (Parsed, error) {
 	var p Parsed
+	last := "" // the last text emitted, "" once something else came after it
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 1<<20), 16<<20)
 	now := func() time.Time { return time.Now().UTC() }
@@ -194,14 +198,17 @@ func Parse(r io.Reader, dir string, emit func(Message)) (Parsed, error) {
 				case "text":
 					if t := strings.TrimSpace(c.Text); t != "" {
 						emit(Message{Kind: "text", Text: t, At: now()})
+						last = t
 					}
 				case "tool_use":
+					last = ""
 					emit(Message{Kind: "tool", Text: describeTool(c.Name, c.Input, dir), At: now()})
 				}
 			}
 		case "result":
 			p.Ended = true
 			p.Result.Text = ev.Result
+			p.Result.Shown = last != "" && strings.TrimSpace(ev.Result) == last
 			p.Result.CostUSD = ev.Cost
 			p.IsError = ev.IsError || (ev.Subtype != "" && ev.Subtype != "success")
 		}

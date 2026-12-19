@@ -24,6 +24,23 @@ not json
 	if !p.Ended || p.IsError || p.Result.Session != "s1" || p.Result.Text != "Done." || p.Result.CostUSD != 0.12 {
 		t.Errorf("parsed: %+v", p)
 	}
+	if p.Result.Shown {
+		t.Error("a result that was not a text message is not shown yet")
+	}
+	// Claude Code's final answer comes twice: as text and as the result.
+	final := `{"type":"assistant","message":{"content":[{"type":"text","text":"Pill buttons everywhere."}]}}
+{"type":"result","subtype":"success","result":"Pill buttons everywhere.\n","session_id":"s1"}`
+	got = nil
+	p, _ = Parse(strings.NewReader(final), "/p", func(m Message) { got = append(got, m.Text) })
+	if len(got) != 1 || !p.Result.Shown {
+		t.Errorf("final answer: %v %+v", got, p.Result)
+	}
+	// Text followed by a tool call is not the final answer.
+	p, _ = Parse(strings.NewReader(`{"type":"assistant","message":{"content":[{"type":"text","text":"A"},{"type":"tool_use","name":"Read","input":{}}]}}
+{"type":"result","subtype":"success","result":"A"}`), "/p", func(Message) {})
+	if p.Result.Shown {
+		t.Error("text before a tool call taken for the final answer")
+	}
 	p, _ = Parse(strings.NewReader(`{"type":"result","subtype":"error_max_turns","session_id":"s"}`), "/p", func(Message) {})
 	if !p.IsError {
 		t.Error("an error result must count as an error")

@@ -76,7 +76,11 @@ func main() {
 		return
 	}
 	emit(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": "Working on it."}}}})
-	emit(map[string]any{"type": "result", "subtype": "success", "result": "PROMPT:" + prompt, "total_cost_usd": 0.01, "session_id": session})
+	// Like Claude Code, the final answer comes as a text message and again
+	// as the result.
+	final := "PROMPT:" + prompt
+	emit(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": final}}}})
+	emit(map[string]any{"type": "result", "subtype": "success", "result": final, "total_cost_usd": 0.01, "session_id": session})
 }
 
 // mcpCall starts the Vicent MCP server from the run's configuration and

@@ -237,7 +237,21 @@ func TestPickPrompt(t *testing.T) {
 		Messages []agent.Message `json:"messages"`
 	}
 	e.do("GET", "/api/projects/"+p.ID+"/chat", nil, &chat)
-	last := chat.Messages[len(chat.Messages)-1]
+	// The final answer is shown once, not again when the run ends.
+	var last agent.Message
+	shown := 0
+	for _, m := range chat.Messages {
+		if strings.Contains(m.Text, "PROMPT:") {
+			last = m
+			shown++
+		}
+	}
+	if shown != 1 {
+		t.Errorf("the final answer was shown %d times: %+v", shown, chat.Messages)
+	}
+	if end := chat.Messages[len(chat.Messages)-1]; end.Kind != "done" || end.Text != "" {
+		t.Errorf("the end of the run repeats the answer: %+v", end)
+	}
 	for _, want := range []string{`frame "Home" (home, 390×844, page /frames/home)`, "- source: src/components/Button.tsx:9:5", "Change: more rounded in every screen"} {
 		if !strings.Contains(last.Text, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, last.Text)

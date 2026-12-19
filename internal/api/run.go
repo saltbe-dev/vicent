@@ -211,6 +211,9 @@ func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run,
 		end("error", "", cerr)
 	default:
 		text := strings.TrimSpace(res.Text)
+		if res.Shown {
+			text = ""
+		}
 		if commit == "" {
 			text = strings.TrimSpace(text + "\n\n(No files changed.)")
 		}
