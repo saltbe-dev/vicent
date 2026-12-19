@@ -381,7 +381,7 @@ func (s *Server) open(p state.Project) (*live, error) {
 		}
 		st.Log = nil
 		s.Hub.Publish(events.Event{Type: "dev", Project: p.ID, Data: st})
-	}}
+	}, OnInstalled: func() { s.keepInstall(p) }}
 	s.live[p.ID] = l
 	l.dev.Start()
 	return l, nil
@@ -487,4 +487,45 @@ func (s *Server) publishFrames(id, dir string) {
 
 func (s *Server) presets(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, project.Presets)
+}
+
+// installFiles are what installing the packages may write outside
+// node_modules.
+var installFiles = map[string]bool{"package-lock.json": true}
+
+// keepInstall records what Vicent's install of the packages wrote, so it
+// does not show up as a change made outside Vicent: in the project's first
+// commit while the project is new, else as a step of its own.
+func (s *Server) keepInstall(p state.Project) {
+	unlock := lockProject(p.ID)
+	defer unlock()
+	if gitOK(p) != nil {
+		return
+	}
+	ctx := context.Background()
+	changed, err := gitx.Changed(ctx, p.Dir)
+	if err != nil || len(changed) == 0 {
+		return
+	}
+	for _, f := range changed {
+		if !installFiles[f] {
+			return // someone else's changes too: leave them to be seen
+		}
+	}
+	if h, err := gitx.Log(ctx, p.Dir, 1); err == nil && len(h) == 1 && isStart(h[0].Subject) {
+		if gitx.Amend(ctx, p.Dir, changed...) == nil {
+			s.Hub.Publish(events.Event{Type: "history", Project: p.ID})
+		}
+		return
+	}
+	if _, err := gitx.Commit(ctx, p.Dir, "Install packages", ""); err == nil {
+		s.Hub.Publish(events.Event{Type: "history", Project: p.ID})
+	}
+}
+
+// isStart is the subject of the commit Vicent makes when it creates or
+// imports a project.
+func isStart(subject string) bool {
+	s, ok := strings.CutPrefix(subject, gitx.Prefix)
+	return ok && (strings.HasPrefix(s, "New project “") || s == "Start of the design history" || s == "Add vicent.json")
 }

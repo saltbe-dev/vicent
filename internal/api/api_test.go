@@ -18,6 +18,7 @@ import (
 
 	"github.com/saltbe-dev/vicent/internal/agent"
 	"github.com/saltbe-dev/vicent/internal/api"
+	"github.com/saltbe-dev/vicent/internal/devserver"
 	"github.com/saltbe-dev/vicent/internal/events"
 	"github.com/saltbe-dev/vicent/internal/gitx"
 	"github.com/saltbe-dev/vicent/internal/paths"
@@ -453,5 +454,64 @@ func TestWebAuth(t *testing.T) {
 	h.ServeHTTP(rw, r)
 	if rw.Code != 403 {
 		t.Errorf("foreign host: %d", rw.Code)
+	}
+}
+
+// Installing the packages of a new project is part of its first commit,
+// not a change made outside Vicent.
+func TestInstallIsNotAnOutsideChange(t *testing.T) {
+	e := newEnv(t)
+	old := devserver.Install
+	t.Cleanup(func() { devserver.Install = old })
+	// An install that rewrites the lock file, as npm may.
+	devserver.Install = []string{"sh", "-c", "mkdir -p node_modules && echo '{}' > package-lock.json"}
+	if c := e.do("POST", "/api/folders", map[string]string{"path": e.work}, nil); c != 200 {
+		t.Fatal(c)
+	}
+	open := func(name string) state.Project {
+		var p state.Project
+		if c := e.do("POST", "/api/projects", map[string]string{"name": name, "dir": filepath.Join(e.work, name)}, &p); c != 201 {
+			t.Fatalf("new project: %d", c)
+		}
+		cfg, _ := project.Load(p.Dir)
+		cfg.Dev.Command = []string{"go", "version"}
+		project.Save(p.Dir, cfg)
+		gitx.Amend(context.Background(), p.Dir, "vicent.json")
+		e.do("POST", "/api/projects/"+p.ID+"/open", nil, nil)
+		return p
+	}
+	waitClean := func(p state.Project, want int) []gitx.Entry {
+		deadline := time.Now().Add(20 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(filepath.Join(p.Dir, "node_modules")); err == nil {
+				if h := e.history(p.ID); len(h) == want {
+					if dirty, _ := gitx.Dirty(context.Background(), p.Dir); !dirty {
+						return h
+					}
+				}
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("history: %+v", e.history(p.ID))
+		return nil
+	}
+	p := open("fresh")
+	h := waitClean(p, 1)
+	if !strings.HasPrefix(h[0].Subject, "vicent: New project") {
+		t.Errorf("history: %+v", h)
+	}
+	// The next request has nothing from outside Vicent to record.
+	e.ask(p.ID, map[string]any{"text": "make the buttons rounded"})
+	for _, x := range e.history(p.ID) {
+		if strings.Contains(x.Subject, "outside Vicent") {
+			t.Errorf("history: %+v", e.history(p.ID))
+		}
+	}
+	// Other changes beside the install are left for the person to see.
+	devserver.Install = []string{"sh", "-c", "mkdir -p node_modules && echo '{}' > package-lock.json && echo x > other.txt"}
+	q := open("busy")
+	time.Sleep(500 * time.Millisecond)
+	if dirty, _ := gitx.Dirty(context.Background(), q.Dir); !dirty || len(e.history(q.ID)) != 1 {
+		t.Errorf("someone else's change was recorded: %+v", e.history(q.ID))
 	}
 }

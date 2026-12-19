@@ -110,6 +110,37 @@ func Commit(ctx context.Context, dir, subject, body string) (string, error) {
 	return strings.TrimSpace(h), err
 }
 
+// Changed lists the paths with changes not committed, untracked files
+// included (slash-separated, relative to dir).
+func Changed(ctx context.Context, dir string) ([]string, error) {
+	out, err := git(ctx, dir, "status", "--porcelain", "-z", "--untracked-files=all")
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	fields := strings.Split(out, "\x00")
+	for i := 0; i < len(fields); i++ {
+		f := fields[i]
+		if len(f) < 4 {
+			continue
+		}
+		paths = append(paths, f[3:])
+		if f[0] == 'R' || f[0] == 'C' {
+			i++ // the old name of a rename follows
+		}
+	}
+	return paths, nil
+}
+
+// Amend adds paths to the last commit, keeping its message.
+func Amend(ctx context.Context, dir string, paths ...string) error {
+	if _, err := git(ctx, dir, append([]string{"add", "--"}, paths...)...); err != nil {
+		return err
+	}
+	_, err := git(ctx, dir, append(identity(ctx, dir), "commit", "-q", "--no-verify", "--amend", "--no-edit")...)
+	return err
+}
+
 // Dirty reports whether the working tree has changes not committed.
 func Dirty(ctx context.Context, dir string) (bool, error) {
 	out, err := git(ctx, dir, "status", "--porcelain")

@@ -43,6 +43,9 @@ type Server struct {
 	Port int
 	// OnChange is called after every change of state.
 	OnChange func(Status)
+	// OnInstalled is called after the packages were installed, before the
+	// server starts.
+	OnInstalled func()
 
 	mu     sync.Mutex
 	status Status
@@ -52,6 +55,9 @@ type Server struct {
 }
 
 const maxLog = 200
+
+// Install installs a project's packages when node_modules is missing.
+var Install = []string{"npm", "install", "--no-audit", "--no-fund"}
 
 // StartTimeout is how long the server may take to answer.
 var StartTimeout = 2 * time.Minute
@@ -124,9 +130,12 @@ func (s *Server) run(ctx context.Context) {
 	if _, err := os.Stat(filepath.Join(s.Dir, "package.json")); err == nil {
 		if _, err := os.Stat(filepath.Join(s.Dir, "node_modules")); errors.Is(err, os.ErrNotExist) {
 			s.set(Status{State: StateInstalling})
-			if err := s.exec(ctx, []string{"npm", "install", "--no-audit", "--no-fund"}, nil, nil); err != nil {
+			if err := s.exec(ctx, Install, nil, nil); err != nil {
 				s.fail(ctx, "installing the project's packages failed: "+err.Error())
 				return
+			}
+			if s.OnInstalled != nil {
+				s.OnInstalled()
 			}
 		}
 	}

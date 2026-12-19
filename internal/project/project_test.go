@@ -23,6 +23,12 @@ func TestScaffoldAndFrames(t *testing.T) {
 	if !strings.Contains(string(pkg), `"name": "my-app-1"`) {
 		t.Errorf("package name: %s", pkg)
 	}
+	// The lock file comes with the template, so installing the packages
+	// does not change the project.
+	lock, _ := os.ReadFile(filepath.Join(dir, "package-lock.json"))
+	if !strings.Contains(string(lock), `"name": "my-app-1"`) || strings.Contains(string(lock), "__PACKAGE__") {
+		t.Errorf("package-lock.json: %.200s", lock)
+	}
 	if err := Scaffold(dir, "again"); err != ErrNotEmpty {
 		t.Errorf("scaffold into a full folder: %v", err)
 	}
