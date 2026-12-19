@@ -1,0 +1,32 @@
+<!doctype html>
+<!-- A phone frame like the owner's coffee shop project: a one-line title
+     over buttons, a list, and a green bar with white text in a row. -->
+<html><head><meta charset="utf-8"><style>
+  body { margin: 0; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background: #fbf7f2; color: #2b1d14; }
+  .wrap { padding: 24px 20px; }
+  h1 { margin: 0 0 16px; font-size: 32px; line-height: 1.1; font-weight: 800; letter-spacing: -0.02em; white-space: nowrap; }
+  .chips { display: flex; gap: 8px; }
+  .chip { padding: 8px 14px; border-radius: 999px; background: #efe4d8; font-size: 14px; font-weight: 600; border: 0; }
+  .chip.on { background: #2b1d14; color: #fff; }
+  ul { list-style: none; padding: 0; margin: 24px 0; }
+  li { display: flex; justify-content: space-between; align-items: center; padding: 14px 0; border-bottom: 1px solid #e8dccf; font-size: 16px; }
+  li small { display: block; color: #8a7565; font-size: 13px; }
+  .price { font-weight: 700; }
+  p.note { font-size: 14px; line-height: 20px; color: #6b5a4d; margin: 0; }
+  .cart { position: absolute; left: 16px; right: 16px; bottom: 24px; height: 56px; border: 0; border-radius: 16px;
+          background: #1f7a4d; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; font-size: 16px; }
+  .cart span { color: #fff; }
+  .cart .label { font-weight: 700; }
+  .cart .mid { opacity: 0.8; }
+  .cart .total { font-weight: 700; }
+</style></head><body><div class="wrap">
+  <h1>O que vai ser hoje?</h1>
+  <div class="chips"><button class="chip on">Cafés</button><button class="chip">Doces</button><button class="chip">Salgados</button></div>
+  <ul>
+    <li><div>Espresso<small>Curto e intenso</small></div><span class="price">R$ 7,00</span></li>
+    <li><div>Cappuccino<small>Com canela</small></div><span class="price">R$ 12,00</span></li>
+  </ul>
+  <p class="note">Pedidos feitos até as 10h saem com <strong>pão de queijo</strong> grátis. Válido de segunda a sexta, enquanto durar o estoque.</p>
+</div>
+<button class="cart"><span class="label">Ver carrinho</span><span class="mid">4 itens</span><span class="total">R$ 36,00</span></button>
+</body></html>

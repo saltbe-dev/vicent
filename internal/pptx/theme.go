@@ -13,8 +13,8 @@ const theme = `<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/200
 	`<a:hlink><a:srgbClr val="2563EB"/></a:hlink><a:folHlink><a:srgbClr val="7C3AED"/></a:folHlink>` +
 	`</a:clrScheme>` +
 	`<a:fontScheme name="Vicent">` +
-	`<a:majorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont>` +
-	`<a:minorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont>` +
+	`<a:majorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont>` +
+	`<a:minorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont>` +
 	`</a:fontScheme>` +
 	`<a:fmtScheme name="Vicent">` +
 	`<a:fillStyleLst>` +

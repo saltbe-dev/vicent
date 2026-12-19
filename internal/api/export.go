@@ -151,8 +151,12 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request) {
 			}
 			sl := pptx.Slide{PNG: pic, Width: f.Width, Height: f.Height}
 			for _, t := range texts {
-				sl.Texts = append(sl.Texts, pptx.Text{X: t.X, Y: t.Y, W: t.W, H: t.H, Text: t.Text, Size: t.Size, LineHeight: t.LineHeight,
-					Color: t.Color, Alpha: t.Alpha, Bold: t.Bold, Italic: t.Italic, Align: t.Align, Font: t.Font, OneLine: t.OneLine})
+				line := pptx.Text{X: t.X, Y: t.Y, W: t.W, H: t.H, Baseline: t.Baseline, Align: t.Align}
+				for _, r := range t.Runs {
+					line.Runs = append(line.Runs, pptx.Run{Text: r.Text, Size: r.Size, Color: r.Color, Alpha: r.Alpha, Bold: r.Bold, Italic: r.Italic,
+						Underline: r.Underline, Strike: r.Strike, Font: r.Font, Width: r.Width, Safe: r.Safe})
+				}
+				sl.Texts = append(sl.Texts, line)
 			}
 			slides = append(slides, sl)
 		}

@@ -163,15 +163,18 @@ func TestPDFAndSlide(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[string]TextBlock{}
+	got := map[string]TextLine{}
 	for _, tb := range texts {
 		got[tb.Text] = tb
 	}
 	h := got["Hello deck"]
-	if h.Size != 48 || !h.Bold || h.Color != "ffffff" || !h.OneLine || h.X < 39 || h.X > 41 {
+	if len(h.Runs) != 2 || h.Runs[0].Text != "Hello " || h.Runs[1].Text != "deck" || !h.Runs[1].Italic || h.Runs[0].Italic {
+		t.Fatalf("heading runs: %+v", h)
+	}
+	if r := h.Runs[0]; r.Size != 48 || !r.Bold || r.Color != "ffffff" || h.X < 39 || h.X > 41 || h.Baseline <= h.Y || h.Baseline >= h.Y+h.H {
 		t.Errorf("heading: %+v", h)
 	}
-	if p := got["Second line"]; p.Color != "ffff00" || p.Alpha < 0.49 || p.Alpha > 0.51 || p.Align != "center" {
+	if p := got["Second line"]; len(p.Runs) != 1 || p.Runs[0].Color != "ffff00" || p.Runs[0].Alpha < 0.49 || p.Runs[0].Alpha > 0.51 || p.Align != "center" {
 		t.Errorf("paragraph: %+v", p)
 	}
 	if _, ok := got["Tilted"]; ok {

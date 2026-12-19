@@ -7,12 +7,15 @@ package pptx
 import (
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"encoding/xml"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Slide is one frame.
@@ -24,19 +27,31 @@ type Slide struct {
 	Texts         []Text
 }
 
-// Text is a block of text on the frame, in CSS pixels.
+// Text is one line of text on the frame, in CSS pixels, as the browser laid
+// it out. It goes in a box of one line that never wraps, so a title stays
+// on one line and nothing moves onto what is below it.
 type Text struct {
 	X, Y, W, H float64
-	Text       string
-	Size       float64 // font size, px
-	LineHeight float64 // px, 0 for normal
-	Color      string  // rrggbb
-	Alpha      float64 // 0..1
-	Bold       bool
-	Italic     bool
-	Align      string // left, center, right, justify
-	Font       string // first family
-	OneLine    bool
+	Baseline   float64 // where the line's baseline is
+	Align      string  // left, center or right: where the text sits if its font is wider or narrower
+	Runs       []Run
+}
+
+// Run is a stretch of a line in one style.
+type Run struct {
+	Text      string
+	Size      float64 // font size, px
+	Color     string  // rrggbb
+	Alpha     float64 // 0..1
+	Bold      bool
+	Italic    bool
+	Underline bool
+	Strike    bool
+	Font      string  // the CSS font-family list
+	Width     float64 // px, as laid out
+	// Safe is the run's width in each common font the browser had, by
+	// name: with it the run is spaced to keep its width in that font.
+	Safe map[string]float64
 }
 
 const (
@@ -63,22 +78,8 @@ func Write(w io.Writer, title string, slides []Slide, now time.Time) error {
 	cx, cy := int64(min(maxEMU, sw)), int64(min(maxEMU, sh))
 
 	z := zip.NewWriter(w)
-	put := func(name, content string) error {
-		f, err := z.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: now})
-		if err != nil {
-			return err
-		}
-		_, err = io.WriteString(f, content)
-		return err
-	}
-	putBytes := func(name string, b []byte) error {
-		f, err := z.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store, Modified: now})
-		if err != nil {
-			return err
-		}
-		_, err = f.Write(b)
-		return err
-	}
+	put := func(name, content string) error { return entry(z, name, []byte(content), true, now) }
+	putBytes := func(name string, b []byte) error { return entry(z, name, b, false, now) }
 
 	var types, presRels, sldIDs strings.Builder
 	for i := range slides {
@@ -170,6 +171,34 @@ func Write(w io.Writer, title string, slides []Slide, now time.Time) error {
 	return z.Close()
 }
 
+// entry writes one part with its sizes and checksum in its header: Go's
+// streaming entries put them after the data instead, and some readers
+// (LibreOffice among them) then cannot open the deck.
+func entry(z *zip.Writer, name string, data []byte, deflate bool, now time.Time) error {
+	h := &zip.FileHeader{Name: name, Method: zip.Store, Modified: now,
+		CRC32: crc32.ChecksumIEEE(data), UncompressedSize64: uint64(len(data))}
+	body := data
+	if deflate {
+		var b bytes.Buffer
+		fw, err := flate.NewWriter(&b, flate.DefaultCompression)
+		if err != nil {
+			return err
+		}
+		fw.Write(data)
+		if err := fw.Close(); err != nil {
+			return err
+		}
+		h.Method, body = zip.Deflate, b.Bytes()
+	}
+	h.CompressedSize64 = uint64(len(body))
+	w, err := z.CreateRaw(h)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(body)
+	return err
+}
+
 // slideXML is one slide: the picture fitted into the slide, then the texts
 // at the same scale.
 func slideXML(s Slide, cx, cy int64) string {
@@ -185,79 +214,76 @@ func slideXML(s Slide, cx, cy int64) string {
 		`<p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`,
 		x, y, int64(float64(s.Width)*k), int64(float64(s.Height)*k))
 	pt := k / emuPerPx * 0.75 // points per CSS pixel on this slide
-	for i, t := range s.Texts {
-		text := clean(t.Text)
-		if strings.TrimSpace(text) == "" || t.W <= 0 || t.H <= 0 {
+	id := 3
+	for _, t := range s.Texts {
+		if len(t.Runs) == 0 || t.W <= 0 || t.H <= 0 {
 			continue
 		}
-		// A little room, as PowerPoint's fonts can be wider than the page's.
-		w := t.W * 1.06
-		x := t.X
-		switch t.Align {
-		case "center":
-			x -= (w - t.W) / 2
-		case "right", "end":
-			x -= w - t.W
+		var runs strings.Builder
+		big, ascent := 0.0, 0.0
+		for _, r := range t.Runs {
+			text := strings.ReplaceAll(clean(r.Text), "\n", " ")
+			if text == "" {
+				continue
+			}
+			f := Substitute(r.Font)
+			if r.Size > big {
+				big, ascent = r.Size, f.Baseline()
+			}
+			sz := clampInt(int(math.Round(r.Size*pt*100)), 100, 400000)
+			fmt.Fprintf(&runs, `<a:r><a:rPr lang="en-US" sz="%d" b="%d" i="%d"`, sz, boolInt(r.Bold), boolInt(r.Italic))
+			if r.Underline {
+				runs.WriteString(` u="sng"`)
+			}
+			if r.Strike {
+				runs.WriteString(` strike="sngStrike"`)
+			}
+			// Spaced so the run is as wide as on the page: the deck's font
+			// is not the page's, and the next run must start where it did.
+			if w, ok := r.Safe[f.Name]; ok && w > 0 && r.Width > 0 {
+				n := float64(utf8.RuneCountInString(text))
+				extra := (r.Width - w) / n
+				extra = math.Max(-r.Size*0.12, math.Min(r.Size*0.25, extra))
+				if spc := int(math.Round(extra * pt * 100)); spc != 0 {
+					fmt.Fprintf(&runs, ` spc="%d"`, clampInt(spc, -400000, 400000))
+				}
+			}
+			runs.WriteString(` dirty="0">`)
+			color := strings.ToUpper(strings.TrimPrefix(r.Color, "#"))
+			if len(color) != 6 || strings.Trim(color, "0123456789ABCDEF") != "" {
+				color = "000000"
+			}
+			if r.Alpha > 0 && r.Alpha < 1 {
+				fmt.Fprintf(&runs, `<a:solidFill><a:srgbClr val="%s"><a:alpha val="%d"/></a:srgbClr></a:solidFill>`, color, int(r.Alpha*100000))
+			} else {
+				fmt.Fprintf(&runs, `<a:solidFill><a:srgbClr val="%s"/></a:solidFill>`, color)
+			}
+			fmt.Fprintf(&runs, `<a:latin typeface="%s" pitchFamily="%d" charset="0"/><a:cs typeface="%s" pitchFamily="%d" charset="0"/>`, esc(f.Name), f.Pitch, esc(f.Name), f.Pitch)
+			runs.WriteString(`</a:rPr><a:t>` + esc(text) + `</a:t></a:r>`)
 		}
-		px, py := at(x, t.Y)
-		wrap := "square"
-		if t.OneLine {
-			wrap = "none"
+		if runs.Len() == 0 {
+			continue
 		}
-		algn := map[string]string{"center": "ctr", "right": "r", "end": "r", "justify": "just"}[t.Align]
+		algn := map[string]string{"center": "ctr", "right": "r"}[t.Align]
 		if algn == "" {
 			algn = "l"
 		}
-		sz := clampInt(int(math.Round(t.Size*pt*100)), 100, 400000)
-		var run strings.Builder
-		fmt.Fprintf(&run, `<a:rPr lang="en-US" sz="%d" b="%d" i="%d" dirty="0">`, sz, boolInt(t.Bold), boolInt(t.Italic))
-		color := strings.ToUpper(strings.TrimPrefix(t.Color, "#"))
-		if len(color) != 6 || strings.Trim(color, "0123456789ABCDEF") != "" {
-			color = "000000"
+		// The box starts where the deck's font puts its baseline on the
+		// page's; it is the line's own width and does not wrap.
+		top := t.Y
+		if t.Baseline > 0 && ascent > 0 {
+			top = t.Baseline - ascent*big
 		}
-		if t.Alpha > 0 && t.Alpha < 1 {
-			fmt.Fprintf(&run, `<a:solidFill><a:srgbClr val="%s"><a:alpha val="%d"/></a:srgbClr></a:solidFill>`, color, int(t.Alpha*100000))
-		} else {
-			fmt.Fprintf(&run, `<a:solidFill><a:srgbClr val="%s"/></a:solidFill>`, color)
-		}
-		if f := fontName(t.Font); f != "" {
-			fmt.Fprintf(&run, `<a:latin typeface="%s"/><a:cs typeface="%s"/>`, esc(f), esc(f))
-		}
-		run.WriteString(`</a:rPr>`)
-		pPr := fmt.Sprintf(`<a:pPr algn="%s">`, algn)
-		if t.LineHeight > 0 {
-			pPr += fmt.Sprintf(`<a:lnSpc><a:spcPts val="%d"/></a:lnSpc>`, clampInt(int(math.Round(t.LineHeight*pt*100)), 0, 158400))
-		}
-		pPr += `</a:pPr>`
+		px, py := at(t.X, top)
 		fmt.Fprintf(&b, `<p:sp><p:nvSpPr><p:cNvPr id="%d" name="Text %d"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>`+
 			`<p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>`+
-			`<p:txBody><a:bodyPr wrap="%s" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="0" anchor="t"><a:noAutofit/></a:bodyPr><a:lstStyle/>`,
-			i+3, i+1, px, py, int64(w*k), int64(t.H*k), wrap)
-		for _, line := range strings.Split(text, "\n") {
-			b.WriteString(`<a:p>` + pPr)
-			if line != "" {
-				b.WriteString(`<a:r>` + run.String() + `<a:t>` + esc(line) + `</a:t></a:r>`)
-			}
-			fmt.Fprintf(&b, `<a:endParaRPr lang="en-US" sz="%d" dirty="0"/></a:p>`, sz)
-		}
-		b.WriteString(`</p:txBody></p:sp>`)
+			`<p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="0" anchor="t"><a:noAutofit/></a:bodyPr><a:lstStyle/>`+
+			`<a:p><a:pPr algn="%s"><a:lnSpc><a:spcPct val="100000"/></a:lnSpc><a:spcBef><a:spcPts val="0"/></a:spcBef><a:spcAft><a:spcPts val="0"/></a:spcAft></a:pPr>%s</a:p></p:txBody></p:sp>`,
+			id, id-2, px, py, int64(t.W*k), int64(math.Max(t.H, t.Baseline-top+big*0.25)*k), algn, runs.String())
+		id++
 	}
 	b.WriteString(`</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`)
 	return b.String()
-}
-
-// fontName is the first family of a CSS font-family list that is a real
-// font (not a generic family or a system alias).
-func fontName(list string) string {
-	for _, f := range strings.Split(list, ",") {
-		f = strings.Trim(strings.TrimSpace(f), `"'`)
-		switch strings.ToLower(f) {
-		case "", "serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-sans-serif", "ui-serif", "ui-monospace", "ui-rounded", "-apple-system", "blinkmacsystemfont", "emoji", "math":
-			continue
-		}
-		return f
-	}
-	return ""
 }
 
 // clean keeps only what XML 1.0 allows.

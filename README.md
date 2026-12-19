@@ -55,7 +55,8 @@ change one there, or ask the agent, and every screen follows. It also lists the 
 components in `src/components` and the frames that use each; select an element and choose
 **Make a component** to turn it into one. **Export** renders frames to PNG (1× or 2×), one
 PDF (a page per frame, text kept as text) or a PowerPoint deck (a slide per frame, with its
-text as editable text boxes over the picture). **+ Frame → From Figma** rebuilds a Figma
+text as editable text boxes over the picture: each line where the page has it, in a font
+every PowerPoint and Keynote has, spaced to the page's width). **+ Frame → From Figma** rebuilds a Figma
 frame (paste its link) with the project's components and tokens, through the Figma MCP
 server in your own Claude Code; Vicent never sees your Figma sign-in.
 
@@ -72,6 +73,8 @@ VICENT_DEV_DAEMON=http://127.0.0.1:7633 pnpm dev   # UI with hot reload, against
 `VICENT_LISTEN` the web address (127.0.0.1 only for now); `VICENT_BROWSER` the browser
 that renders frames to images (`VICENT_BROWSER_NO_SANDBOX=1` only in containers that
 cannot give it a sandbox). Without a browser, the screenshot test is skipped.
+`VICENT_SOFFICE` (LibreOffice's `soffice`) turns on a test that draws an exported deck and
+compares it with the page.
 
 ## Layout
 

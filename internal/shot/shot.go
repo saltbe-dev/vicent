@@ -9,6 +9,7 @@ package shot
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"net/url"
@@ -326,79 +327,51 @@ func (se *Session) Page(f Frame, scale float64, fn func(ctx context.Context) err
 	return err
 }
 
-// TextBlock is a block of text on a frame, as the page lays it out.
-type TextBlock struct {
-	X          float64 `json:"x"`
-	Y          float64 `json:"y"`
-	W          float64 `json:"w"`
-	H          float64 `json:"h"`
-	Text       string  `json:"text"`
-	Size       float64 `json:"size"`
-	LineHeight float64 `json:"lineHeight"`
-	Color      string  `json:"color"` // rrggbb
-	Alpha      float64 `json:"alpha"`
-	Bold       bool    `json:"bold"`
-	Italic     bool    `json:"italic"`
-	Align      string  `json:"align"`
-	Font       string  `json:"font"`
-	OneLine    bool    `json:"oneLine"`
+// TextLine is one line of text on a frame, as the page lays it out, in CSS
+// pixels.
+type TextLine struct {
+	X        float64 `json:"x"`
+	Y        float64 `json:"y"`
+	W        float64 `json:"w"`
+	H        float64 `json:"h"`
+	Baseline float64 `json:"baseline"`
+	// Align is where the line sits when its font is narrower or wider:
+	// left, center or right.
+	Align string    `json:"align"`
+	Text  string    `json:"text"`
+	Runs  []TextRun `json:"runs"`
 }
 
-// textsJS finds the blocks of plain text on the page (an element whose
-// content is text and inline elements only, not transformed), hides their
-// text, and returns them. What it cannot map stays in the picture.
-const textsJS = `(() => {
-  const inline = new Set(["B","STRONG","I","EM","SPAN","A","CODE","BR","SMALL","MARK","SUB","SUP","U","S","ABBR","TIME","LABEL","Q","KBD"]);
-  const skip = new Set(["SCRIPT","STYLE","NOSCRIPT","TEXTAREA","INPUT","SELECT","OPTION","IFRAME","CANVAS","VIDEO","AUDIO","svg","SVG","MATH","TEMPLATE"]);
-  const cv = document.createElement("canvas"); cv.width = cv.height = 1;
-  const g = cv.getContext("2d", { willReadFrequently: true });
-  const rgb = (c) => { g.clearRect(0, 0, 1, 1); g.fillStyle = "#000"; g.fillStyle = c; g.fillRect(0, 0, 1, 1); const d = g.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
-  const hex = (n) => n.toString(16).padStart(2, "0");
-  const out = [], taken = [];
-  for (const el of document.body.querySelectorAll("*")) {
-    if (skip.has(el.tagName) || taken.some((t) => t.contains(el))) continue;
-    let ok = true, text = false;
-    for (const n of el.childNodes) {
-      if (n.nodeType === 3) { if (n.textContent.trim()) text = true; }
-      else if (n.nodeType === 1) {
-        if (!inline.has(n.tagName) || [...n.querySelectorAll("*")].some((d) => !inline.has(d.tagName))) { ok = false; break; }
-        if (n.textContent.trim()) text = true;
-      }
-    }
-    if (!ok || !text) continue;
-    const cs = getComputedStyle(el);
-    if (cs.visibility !== "visible" || +cs.opacity < 0.05 || cs.transform !== "none" || cs.writingMode !== "horizontal-tb" || cs.backgroundClip === "text" || cs.webkitBackgroundClip === "text") continue;
-    let hidden = false;
-    for (let a = el.parentElement; a; a = a.parentElement) { const s = getComputedStyle(a); if (s.transform !== "none" || +s.opacity < 0.05) { hidden = true; break; } }
-    if (hidden) continue;
-    const range = document.createRange(); range.selectNodeContents(el);
-    const r = range.getBoundingClientRect();
-    if (r.width < 1 || r.height < 1 || r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight) continue;
-    const [cr, cg, cb, ca] = rgb(cs.color);
-    if (ca === 0) continue;
-    const size = parseFloat(cs.fontSize), lh = parseFloat(cs.lineHeight);
-    const lines = range.getClientRects();
-    const tops = new Set([...lines].map((l) => Math.round(l.top)));
-    out.push({ x: r.left, y: r.top, w: r.width, h: r.height, text: el.innerText.replace(/ /g, " ").trim(), size, lineHeight: isNaN(lh) ? 0 : lh,
-      color: hex(cr) + hex(cg) + hex(cb), alpha: ca, bold: +cs.fontWeight >= 600, italic: cs.fontStyle === "italic",
-      align: cs.textAlign === "start" ? "left" : cs.textAlign, font: cs.fontFamily, oneLine: tops.size <= 1 });
-    taken.push(el);
-    el.setAttribute("data-vicent-text", "");
-  }
-  const st = document.createElement("style");
-  st.textContent = "[data-vicent-text],[data-vicent-text] *{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important;text-decoration-color:transparent!important}";
-  document.head.appendChild(st);
-  return out;
-})()`
+// TextRun is a stretch of a line in one style.
+type TextRun struct {
+	Text      string  `json:"text"`
+	Size      float64 `json:"size"`  // px
+	Color     string  `json:"color"` // rrggbb
+	Alpha     float64 `json:"alpha"` // 0..1, with the opacity of its boxes
+	Bold      bool    `json:"bold"`
+	Italic    bool    `json:"italic"`
+	Underline bool    `json:"underline"`
+	Strike    bool    `json:"strike"`
+	Font      string  `json:"font"`  // the CSS font-family list
+	Width     float64 `json:"width"` // px, as laid out
+	// Safe is the run's width in each common font this browser has (Arial,
+	// Georgia...), at the run's size and style.
+	Safe map[string]float64 `json:"safe"`
+}
 
-// Slide renders a frame for a deck: its blocks of text, then its picture
+// textsJS finds the lines of text on the page and hides them.
+//
+//go:embed texts.js
+var textsJS string
+
+// Slide renders a frame for a deck: its lines of text, then its picture
 // with that text hidden.
-func (se *Session) Slide(f Frame, scale float64) ([]byte, []TextBlock, error) {
+func (se *Session) Slide(f Frame, scale float64) ([]byte, []TextLine, error) {
 	var png []byte
-	var texts []TextBlock
+	var texts []TextLine
 	err := se.Page(f, scale, func(ctx context.Context) error {
 		var err error
-		texts, err = chromedp.Run(ctx, chromedp.Evaluate[[]TextBlock](textsJS))
+		texts, err = chromedp.Run(ctx, chromedp.Evaluate[[]TextLine](textsJS))
 		if err != nil {
 			return err
 		}

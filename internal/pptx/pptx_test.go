@@ -25,8 +25,13 @@ func tinyPNG() []byte {
 func TestDeck(t *testing.T) {
 	slides := []Slide{
 		{PNG: tinyPNG(), Width: 1920, Height: 1080, Texts: []Text{
-			{X: 100, Y: 80, W: 600, H: 60, Text: "Quarterly <review> & “plans”", Size: 48, LineHeight: 56, Color: "18181b", Bold: true, Align: "left", Font: `"Inter", ui-sans-serif, sans-serif`, OneLine: true},
-			{X: 100, Y: 200, W: 800, H: 120, Text: "Line one\nLine two\x00\x07", Size: 24, Color: "#E11D48", Alpha: 0.5, Align: "center", Font: "system-ui, sans-serif"},
+			{X: 100, Y: 80, W: 600, H: 60, Baseline: 128, Align: "left", Runs: []Run{
+				{Text: "Quarterly <review> & “plans”", Size: 48, Color: "18181b", Bold: true, Font: `"Inter", ui-sans-serif, sans-serif`, Width: 600, Safe: map[string]float64{"Arial": 560}},
+			}},
+			{X: 100, Y: 200, W: 800, H: 30, Baseline: 224, Align: "center", Runs: []Run{
+				{Text: "Line one\x00\x07 ", Size: 24, Color: "#E11D48", Alpha: 0.5, Font: "system-ui, sans-serif"},
+				{Text: "bold", Size: 24, Color: "ffffff", Bold: true, Underline: true, Font: "Lora, serif"},
+			}},
 		}},
 		{PNG: tinyPNG(), Width: 390, Height: 844},
 	}
@@ -40,6 +45,13 @@ func TestDeck(t *testing.T) {
 	}
 	if z.File[0].Name != "[Content_Types].xml" {
 		t.Errorf("first part: %s", z.File[0].Name)
+	}
+	// Sizes in each part's header, not after its data: LibreOffice does not
+	// open a deck with a stored part followed by a data descriptor.
+	for _, f := range z.File {
+		if f.Flags&0x8 != 0 {
+			t.Errorf("%s has a data descriptor", f.Name)
+		}
 	}
 	parts := map[string]string{}
 	for _, f := range z.File {
@@ -86,19 +98,30 @@ func TestDeck(t *testing.T) {
 	for _, want := range []string{
 		`<a:t>Quarterly &lt;review&gt; &amp; “plans”</a:t>`,
 		`sz="3600" b="1"`, // 48px is 36pt
-		`<a:latin typeface="Inter"/>`,
-		`wrap="none"`,
-		`<a:spcPts val="4200"/>`,
-		`<a:t>Line one</a:t>`, `<a:t>Line two</a:t>`,
+		`<a:latin typeface="Arial" pitchFamily="34" charset="0"/>`,
+		`<a:latin typeface="Georgia" pitchFamily="18" charset="0"/>`,
+		// 40px wider than Arial over 28 characters: 1.43px each, at 0.75pt.
+		`spc="107"`,
+		`<a:t>Line one </a:t>`, `<a:t>bold</a:t>`, ` u="sng"`,
 		`<a:srgbClr val="E11D48"><a:alpha val="50000"/>`,
-		`algn="ctr"`,
+		`<a:srgbClr val="FFFFFF"/>`,
+		`algn="ctr"`, `algn="l"`,
 	} {
 		if !strings.Contains(s1, want) {
 			t.Errorf("slide 1 lacks %s", want)
 		}
 	}
-	if strings.Contains(s1, "typeface=\"system-ui\"") {
-		t.Error("a generic family as a font")
+	// Every line is a box of one line that does not wrap.
+	if strings.Count(s1, `wrap="none"`) != 2 || strings.Contains(s1, `wrap="square"`) || strings.Count(s1, "<a:p>") != 2 {
+		t.Errorf("lines: %s", s1)
+	}
+	// The first line's box starts 1.2 em less Arial's descent (0.988 em)
+	// above its baseline: 128 - 47.424 = 80.576px, 767,486 EMU.
+	if !strings.Contains(s1, `<a:off x="952500" y="767486"/>`) {
+		t.Errorf("first line's place: %s", s1)
+	}
+	if strings.Contains(s1, `typeface="Inter"`) || strings.Contains(s1, `typeface="system-ui"`) || strings.Contains(s1, `typeface="Lora"`) {
+		t.Error("a font the viewers may not have")
 	}
 	// The phone frame is fitted into the 16:9 slide, centered.
 	s2 := parts["ppt/slides/slide2.xml"]
@@ -107,6 +130,27 @@ func TestDeck(t *testing.T) {
 	}
 	if !strings.Contains(parts["docProps/core.xml"], "<dc:title>Deck &amp; co</dc:title>") {
 		t.Error("title")
+	}
+}
+
+func TestSubstitute(t *testing.T) {
+	for list, want := range map[string]string{
+		`Inter, ui-sans-serif, system-ui, sans-serif`: "Arial",
+		`"Playfair Display", serif`:                   "Georgia",
+		`Lora`:                                        "Georgia",
+		`"JetBrains Mono", monospace`:                 "Courier New",
+		`ui-monospace, Menlo`:                         "Courier New",
+		`Verdana, sans-serif`:                         "Verdana",
+		`"Times New Roman", serif`:                    "Times New Roman",
+		`"Brand Font", Georgia`:                       "Georgia",
+		`"Open Sans", serif`:                          "Arial",
+		`Helvetica Neue, Arial`:                       "Arial",
+		`Fancy`:                                       "Arial",
+		``:                                            "Arial",
+	} {
+		if got := Substitute(list).Name; got != want {
+			t.Errorf("Substitute(%q) = %s, want %s", list, got, want)
+		}
 	}
 }
 
