@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/saltbe-dev/vicent/internal/devserver"
@@ -41,18 +40,10 @@ func (s *Server) shots(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	var frames []project.Frame
-	if q := strings.TrimSpace(r.URL.Query().Get("frames")); q != "" {
-		for _, id := range strings.Split(q, ",") {
-			i := cfg.Find(strings.TrimSpace(id))
-			if i < 0 {
-				s.fail(w, project.ErrNoFrame)
-				return
-			}
-			frames = append(frames, cfg.Frames[i])
-		}
-	} else {
-		frames = cfg.Frames
+	frames, err := pickFrames(cfg, r.URL.Query().Get("frames"))
+	if err != nil {
+		s.fail(w, err)
+		return
 	}
 	if len(frames) == 0 {
 		writeJSON(w, http.StatusOK, map[string]any{"shots": []shotView{}})

@@ -1,9 +1,11 @@
 package api_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
+	"image/png"
 	"io"
 	"log/slog"
 	"net"
@@ -15,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	pdfapi "github.com/pdfcpu/pdfcpu/pkg/api"
 
 	"github.com/saltbe-dev/vicent/internal/agent"
 	"github.com/saltbe-dev/vicent/internal/api"
@@ -624,5 +628,77 @@ func TestTokens(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(file); !strings.Contains(string(b), `"primary": { "$value": "#e11d48"`) {
 		t.Errorf("tokens.json:\n%s", b)
+	}
+}
+
+// Frames export to PNG (one, or a zip), one PDF and a PowerPoint deck.
+func TestExport(t *testing.T) {
+	if shot.Find() == "" {
+		t.Skip("no browser (set VICENT_BROWSER)")
+	}
+	e := newEnv(t)
+	p := e.newProject()
+	cfg, _ := project.Load(p.Dir)
+	cfg.Dev.Command = []string{filepath.Join(e.bin, "fakedev")}
+	cfg.Frames = append(cfg.Frames, project.Frame{ID: "slide-1", Name: "Slide 1", Path: "/frames/slide-1", Width: 1920, Height: 1080, X: 500})
+	project.Save(p.Dir, cfg)
+	gitx.Commit(context.Background(), p.Dir, "test setup", "")
+
+	get := func(query string) (*http.Response, []byte) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", "http://vicent/api/projects/"+p.ID+"/export?"+query, nil)
+		resp, err := e.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != 200 {
+			t.Fatalf("%s: %d %s", query, resp.StatusCode, b)
+		}
+		return resp, b
+	}
+	resp, b := get("format=png&frames=home&scale=2")
+	if img, err := png.Decode(bytes.NewReader(b)); err != nil || img.Bounds().Dx() != 780 {
+		t.Errorf("png: %v", err)
+	}
+	if cd := resp.Header.Get("Content-Disposition"); cd != `attachment; filename="todo-home.png"` {
+		t.Errorf("name: %s", cd)
+	}
+	_, b = get("format=png")
+	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	if err != nil || len(z.File) != 2 || z.File[1].Name != "02-slide-1.png" {
+		t.Errorf("zip: %v", err)
+	}
+	resp, b = get("format=pdf&frames=slide-1,home")
+	if n, err := pdfapi.PageCount(context.Background(), bytes.NewReader(b), nil); err != nil || n != 2 || resp.Header.Get("Content-Type") != "application/pdf" {
+		t.Errorf("pdf: %d pages, %v", n, err)
+	}
+	_, b = get("format=pptx&frames=slide-1")
+	z, err = zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var slide string
+	for _, f := range z.File {
+		if f.Name == "ppt/slides/slide1.xml" {
+			r, _ := f.Open()
+			s, _ := io.ReadAll(r)
+			slide = string(s)
+		}
+	}
+	if !strings.Contains(slide, "<a:t>slide-1</a:t>") {
+		t.Errorf("the frame's heading is not a text box: %s", slide)
+	}
+	for _, bad := range []string{"format=svg", "format=pdf&frames=nope"} {
+		req, _ := http.NewRequest("GET", "http://vicent/api/projects/"+p.ID+"/export?"+bad, nil)
+		resp, _ := e.client.Do(req)
+		if resp.StatusCode == 200 {
+			t.Errorf("%s: 200", bad)
+		}
+		resp.Body.Close()
+	}
+	if dirty, _ := gitx.Dirty(context.Background(), p.Dir); dirty {
+		t.Error("exporting changed the project")
 	}
 }

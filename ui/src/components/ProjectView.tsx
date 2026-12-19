@@ -9,6 +9,7 @@ import { History } from "./History";
 import { PickPanel } from "./PickPanel";
 import { AddFrame } from "./AddFrame";
 import { Library } from "./Library";
+import { Export } from "./Export";
 
 export type Pick = { frame: string; msg: Extract<PickMessage, { kind: "select" | "move" }> };
 
@@ -30,6 +31,7 @@ export function ProjectView({ id }: { id: string }) {
   const [highlight, setHighlight] = useState<string[]>([]);
   const [panel, setPanel] = useState(true);
   const [adding, setAdding] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [zoom, setZoom] = useState(0.5);
   const [fitSignal, setFitSignal] = useState(0);
   const [zoomSignal, setZoomSignal] = useState({ factor: 1, n: 0 });
@@ -232,6 +234,9 @@ export function ProjectView({ id }: { id: string }) {
         <button type="button" className="btn" onClick={() => setAdding(true)}>
           + Frame
         </button>
+        <button type="button" className="btn" disabled={!frames.length} onClick={() => setExporting(true)}>
+          Export
+        </button>
         <span className="hidden items-center gap-1 sm:flex">
           <button type="button" className="btn" onClick={() => setZoomSignal((z) => ({ factor: 1 / 1.25, n: z.n + 1 }))} aria-label="Zoom out">
             −
@@ -340,6 +345,7 @@ export function ProjectView({ id }: { id: string }) {
           )}
         </aside>
       </div>
+      {exporting && pv && <Export project={id} name={pv.project.name} frames={frames} onClose={() => setExporting(false)} />}
       {adding && pv && (
         <AddFrame
           presets={pv.presets}

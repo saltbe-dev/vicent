@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -110,4 +112,86 @@ func TestShoot(t *testing.T) {
 	if _, err := s.Shoot(ctx, preview.URL, []Frame{{ID: "x", Path: "//" + strings.TrimPrefix(other.URL, "http://") + "/", Width: 100, Height: 100}}); err == nil {
 		t.Error("a path that leaves the preview")
 	}
+}
+
+func TestPDFAndSlide(t *testing.T) {
+	bin := Find()
+	if bin == "" {
+		t.Skip("no browser")
+	}
+	preview := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(`<!doctype html><html><head><style>@media print { body { background: red } }</style></head>
+<body style="margin:0;background:rgb(0,0,255);font-family:Inter,sans-serif">
+<h1 style="margin:40px;font-size:48px;color:oklch(1 0 0);font-weight:700">Hello <em>deck</em></h1>
+<p style="margin:40px;color:rgb(255 255 0 / 0.5);text-align:center;font-size:20px">Second line</p>
+<div style="transform:rotate(10deg)"><p>Tilted</p></div>
+<button style="margin:40px">Go</button>
+</body></html>`))
+	}))
+	defer preview.Close()
+	s := &Shooter{Browser: bin, TempDir: t.TempDir(), NoSandbox: os.Getenv("VICENT_BROWSER_NO_SANDBOX") == "1"}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	se, err := s.Open(ctx, preview.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer se.Close()
+	f := Frame{ID: "s", Path: "/", Width: 960, Height: 540}
+
+	pdf, err := se.PDF(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(pdf, []byte("%PDF-")) || bytes.Count(pdf, []byte("/Type /Page\n")) > 1 {
+		t.Errorf("pdf: %.40q", pdf)
+	}
+	if m := regexp.MustCompile(`/MediaBox \[0 0 ([0-9.]+) ([0-9.]+)\]`).FindSubmatch(pdf); m == nil || !near(m[1], 720) || !near(m[2], 405) {
+		t.Errorf("the page is not the frame's size (960×540 px = 720×405 pt): %q", m)
+	}
+
+	png2, err := se.PNG(f, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img, _ := png.Decode(bytes.NewReader(png2)); img == nil || img.Bounds().Dx() != 1920 {
+		t.Errorf("2x: %v", img.Bounds())
+	}
+
+	pic, texts, err := se.Slide(f, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]TextBlock{}
+	for _, tb := range texts {
+		got[tb.Text] = tb
+	}
+	h := got["Hello deck"]
+	if h.Size != 48 || !h.Bold || h.Color != "ffffff" || !h.OneLine || h.X < 39 || h.X > 41 {
+		t.Errorf("heading: %+v", h)
+	}
+	if p := got["Second line"]; p.Color != "ffff00" || p.Alpha < 0.49 || p.Alpha > 0.51 || p.Align != "center" {
+		t.Errorf("paragraph: %+v", p)
+	}
+	if _, ok := got["Tilted"]; ok {
+		t.Error("a rotated text was mapped")
+	}
+	if _, ok := got["Go"]; !ok {
+		t.Errorf("button text: %v", texts)
+	}
+	// The picture has no heading text left: the heading's box is all blue.
+	img, _ := png.Decode(bytes.NewReader(pic))
+	for x := int(h.X); x < int(h.X+h.W); x += 3 {
+		for y := int(h.Y); y < int(h.Y+h.H); y += 3 {
+			if r, g, b, _ := img.At(x, y).RGBA(); r>>8 > 10 || g>>8 > 10 || b>>8 < 245 {
+				t.Fatalf("text left in the picture at %d,%d", x, y)
+			}
+		}
+	}
+}
+
+func near(b []byte, want float64) bool {
+	f, err := strconv.ParseFloat(string(b), 64)
+	return err == nil && f > want-1 && f < want+1
 }

@@ -53,7 +53,9 @@ the project, listed in **History**, where each can be undone (`Ctrl+Z` undoes th
 colors, radii and fonts that every frame uses, as CSS variables and Tailwind classes;
 change one there, or ask the agent, and every screen follows. It also lists the shared
 components in `src/components` and the frames that use each; select an element and choose
-**Make a component** to turn it into one.
+**Make a component** to turn it into one. **Export** renders frames to PNG (1× or 2×), one
+PDF (a page per frame, text kept as text) or a PowerPoint deck (a slide per frame, with its
+text as editable text boxes over the picture).
 
 ## Develop
 
@@ -79,7 +81,8 @@ internal/devserver      each project's dev server: install, start on a free port
 internal/preview        each project's preview origin; injects Brine's Select (brine/pick.js)
 internal/agent          one headless Claude Code run per request, with the Vicent MCP
 internal/mcpserver      the Vicent MCP server (frame tools, screenshots), talking to the daemon
-internal/shot           renders frames to images in a headless browser, at their sizes
+internal/shot           renders frames in a headless browser at their sizes: PNG, PDF, slide text
+internal/pptx           writes PowerPoint decks (Office Open XML) from rendered frames
 internal/gitx           a commit per change, undo by revert, the .git guard
 internal/tokens         tokens.json: list and change design tokens, keeping the file's order
 internal/folders        the allowed-folders rule
