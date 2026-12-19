@@ -7,7 +7,7 @@
     "build": "pnpm --filter vicent-ui build",
     "dev": "pnpm --filter vicent-ui dev",
     "typecheck": "pnpm --filter vicent-ui typecheck",
-    "test": "pnpm --filter vicent-ui test"
+    "test": "pnpm --filter vicent-ui test && node --test internal/project/tokens_plugin.test.mjs"
   },
   "engines": {
     "node": ">=24"

@@ -25,6 +25,7 @@ import (
 	"github.com/saltbe-dev/vicent/internal/project"
 	"github.com/saltbe-dev/vicent/internal/shot"
 	"github.com/saltbe-dev/vicent/internal/state"
+	"github.com/saltbe-dev/vicent/internal/tokens"
 )
 
 type env struct {
@@ -569,5 +570,51 @@ func TestAgentScreenshotsFrames(t *testing.T) {
 	// Taking pictures changes nothing in the project.
 	if dirty, _ := gitx.Dirty(context.Background(), p.Dir); dirty {
 		t.Error("the project changed")
+	}
+}
+
+// Tokens change without the agent, each change its own undoable commit;
+// the agent changes them through the MCP within its run.
+func TestTokens(t *testing.T) {
+	e := newEnv(t)
+	p := e.newProject()
+	var list struct {
+		Tokens []tokens.Token `json:"tokens"`
+	}
+	e.do("GET", "/api/projects/"+p.ID+"/tokens", nil, &list)
+	if len(list.Tokens) < 5 || list.Tokens[0].Var != "--color-bg" {
+		t.Fatalf("tokens: %+v", list.Tokens)
+	}
+	file := filepath.Join(p.Dir, "tokens.json")
+	before, _ := os.ReadFile(file)
+	var tk tokens.Token
+	if c := e.do("PATCH", "/api/projects/"+p.ID+"/tokens", map[string]string{"path": "radius.control", "value": "999px"}, &tk); c != 200 || tk.Value != "999px" {
+		t.Fatalf("set: %d %+v", c, tk)
+	}
+	h := e.history(p.ID)
+	if h[0].Subject != "vicent: Set token radius.control to 999px" {
+		t.Fatalf("history: %+v", h[0])
+	}
+	e.do("POST", "/api/projects/"+p.ID+"/undo", map[string]string{"commit": h[0].Commit}, nil)
+	if after, _ := os.ReadFile(file); !bytes.Equal(after, before) {
+		t.Errorf("undo did not restore tokens.json:\n%s", after)
+	}
+	if c := e.do("PATCH", "/api/projects/"+p.ID+"/tokens", map[string]string{"path": "color.primary", "value": "red; } body {"}, nil); c != 400 {
+		t.Errorf("bad value: %d", c)
+	}
+	if c := e.do("PATCH", "/api/projects/"+p.ID+"/tokens", map[string]string{"path": "color.nope", "value": "red"}, nil); c != 404 {
+		t.Errorf("unknown token: %d", c)
+	}
+
+	n := len(e.history(p.ID))
+	if end := e.ask(p.ID, map[string]any{"text": "TOKEN make it red"}); end["state"] != "done" {
+		t.Fatalf("run: %v", end)
+	}
+	h = e.history(p.ID)
+	if len(h) != n+1 || h[0].Subject != "vicent: TOKEN make it red" {
+		t.Errorf("the agent's token change is not its run's commit: %+v", h[:2])
+	}
+	if b, _ := os.ReadFile(file); !strings.Contains(string(b), `"primary": { "$value": "#e11d48"`) {
+		t.Errorf("tokens.json:\n%s", b)
 	}
 }

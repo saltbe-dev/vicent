@@ -18,6 +18,7 @@ import (
 	"github.com/saltbe-dev/vicent/internal/preview"
 	"github.com/saltbe-dev/vicent/internal/project"
 	"github.com/saltbe-dev/vicent/internal/state"
+	"github.com/saltbe-dev/vicent/internal/tokens"
 )
 
 // live is an open project: its dev server, its preview, its agent run and
@@ -32,6 +33,7 @@ type live struct {
 	run    *run
 	chat   []agent.Message
 	cfgMod time.Time
+	tokMod time.Time
 }
 
 const maxChat = 300
@@ -373,6 +375,9 @@ func (s *Server) open(p state.Project) (*live, error) {
 	if st, err := os.Stat(filepath.Join(p.Dir, project.File)); err == nil {
 		l.cfgMod = st.ModTime()
 	}
+	if st, err := os.Stat(filepath.Join(p.Dir, tokens.File)); err == nil {
+		l.tokMod = st.ModTime()
+	}
 	l.dev = &devserver.Server{Dir: p.Dir, Command: cfg.Dev.Command, Port: cfg.Dev.Port, OnChange: func(st devserver.Status) {
 		if st.State == devserver.StateRunning {
 			pv.SetUpstream(st.Port)
@@ -461,19 +466,27 @@ func (s *Server) Watch(ctx context.Context) {
 		}
 		s.mu.Unlock()
 		for _, l := range ls {
-			st, err := os.Stat(filepath.Join(l.dir, project.File))
-			if err != nil {
-				continue
-			}
-			l.mu.Lock()
-			changed := !st.ModTime().Equal(l.cfgMod)
-			l.cfgMod = st.ModTime()
-			l.mu.Unlock()
-			if changed {
+			if s.modified(l, project.File, &l.cfgMod) {
 				s.publishFrames(l.id, l.dir)
+			}
+			if s.modified(l, tokens.File, &l.tokMod) {
+				s.publishTokens(l.id, l.dir)
 			}
 		}
 	}
+}
+
+// modified reports whether a project file changed since last seen.
+func (s *Server) modified(l *live, file string, seen *time.Time) bool {
+	var mod time.Time
+	if st, err := os.Stat(filepath.Join(l.dir, file)); err == nil {
+		mod = st.ModTime()
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	changed := !mod.Equal(*seen)
+	*seen = mod
+	return changed
 }
 
 func (s *Server) publishFrames(id, dir string) {

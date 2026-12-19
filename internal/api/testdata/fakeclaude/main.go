@@ -57,7 +57,7 @@ func main() {
 	if strings.Contains(prompt, "rounded") {
 		f := wd + "/src/components/Button.tsx"
 		src, _ := os.ReadFile(f)
-		_ = os.WriteFile(f, []byte(strings.Replace(string(src), "rounded-[var(--radius-control)]", "rounded-full", 1)), 0o644)
+		_ = os.WriteFile(f, []byte(strings.Replace(string(src), "rounded-control", "rounded-full", 1)), 0o644)
 		tool("Edit", map[string]any{"file_path": f})
 	}
 	if strings.Contains(prompt, "TAMPER") {
@@ -73,6 +73,13 @@ func main() {
 		}
 		tool("mcp__vicent__add_frame", map[string]any{"id": "login"})
 		_ = out
+	}
+	if strings.Contains(prompt, "TOKEN") {
+		if _, err := mcpCall(mcpConfig, "set_token", map[string]any{"path": "color.primary", "value": "#e11d48"}); err != nil {
+			emit(map[string]any{"type": "result", "subtype": "error_during_execution", "is_error": true, "result": err.Error(), "session_id": session})
+			return
+		}
+		tool("mcp__vicent__set_token", map[string]any{"path": "color.primary"})
 	}
 	if strings.Contains(prompt, "SCREENSHOT") {
 		args := map[string]any{}

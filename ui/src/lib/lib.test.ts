@@ -91,3 +91,19 @@ describe("history", () => {
     expect(lastUndoable(all)?.commit).toBe("a");
   });
 });
+
+describe("tokens", () => {
+  it("groups and reads colors", async () => {
+    const { groups, hex, shortName } = await import("./tokens");
+    const t = (path: string, value: string) => ({ path, value, var: "--" + path.replace(/\./g, "-") });
+    const g = groups([t("color.bg", "#fff"), t("radius.control", "8px"), t("color.on-primary", "rgb(255, 0, 16)")]);
+    expect(g.map(([k, l]) => [k, l.length])).toEqual([
+      ["color", 2],
+      ["radius", 1],
+    ]);
+    expect(hex("#fff")).toBe("#ffffff");
+    expect(hex("rgb(255 0 16 / 50%)")).toBe("#ff0010");
+    expect(hex("var(--x)")).toBeNull();
+    expect(shortName(t("color.on-primary", ""))).toBe("on-primary");
+  });
+});

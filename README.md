@@ -49,6 +49,9 @@ In a project, every frame on the canvas is a page of the app, running in its dev
 Turn on **Select** (`S`) to point at an element and say what to change, or drag one to
 move it; or ask in the chat. Every request, frame change and undo is its own git commit in
 the project, listed in **History**, where each can be undone (`Ctrl+Z` undoes the last).
+**Library** holds the project's design tokens (`tokens.json`, in the Design Tokens format):
+colors, radii and fonts that every frame uses, as CSS variables and Tailwind classes;
+change one there, or ask the agent, and every screen follows.
 
 ## Develop
 
@@ -76,6 +79,7 @@ internal/agent          one headless Claude Code run per request, with the Vicen
 internal/mcpserver      the Vicent MCP server (frame tools, screenshots), talking to the daemon
 internal/shot           renders frames to images in a headless browser, at their sizes
 internal/gitx           a commit per change, undo by revert, the .git guard
+internal/tokens         tokens.json: list and change design tokens, keeping the file's order
 internal/folders        the allowed-folders rule
 ui/                     the web UI (Vite, React, Tailwind): canvas, Select, chat, history
 desktop/                the desktop window (Electron)

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, listen, type DevStatus, type Frame, type HistoryEntry, type Message, type ProjectView as PV, type RunInfo } from "../lib/api";
+import { api, listen, type DevStatus, type Frame, type HistoryEntry, type Message, type ProjectView as PV, type RunInfo, type Token } from "../lib/api";
 import { pickCommand, readPick, type PickCommand, type PickMessage } from "../lib/pick";
 import { lastUndoable } from "../lib/history";
 import { go } from "../App";
@@ -8,6 +8,7 @@ import { Chat } from "./Chat";
 import { History } from "./History";
 import { PickPanel } from "./PickPanel";
 import { AddFrame } from "./AddFrame";
+import { Library } from "./Library";
 
 export type Pick = { frame: string; msg: Extract<PickMessage, { kind: "select" | "move" }> };
 
@@ -23,7 +24,8 @@ export function ProjectView({ id }: { id: string }) {
   const [selecting, setSelecting] = useState(false);
   const [pick, setPick] = useState<Pick | null>(null);
   const [waiting, setWaiting] = useState<string | null>(null); // a move sent to this frame
-  const [tab, setTab] = useState<"chat" | "history">("chat");
+  const [tab, setTab] = useState<"chat" | "history" | "library">("chat");
+  const [tokens, setTokens] = useState<Token[]>([]);
   const [panel, setPanel] = useState(true);
   const [adding, setAdding] = useState(false);
   const [zoom, setZoom] = useState(0.5);
@@ -49,6 +51,7 @@ export function ProjectView({ id }: { id: string }) {
       })
       .catch(fail);
     api.chat(id).then((r) => setMessages(r.messages), fail);
+    api.tokens(id).then((r) => setTokens(r.tokens), fail);
     loadHistory();
   }, [id, loadHistory]);
 
@@ -75,6 +78,9 @@ export function ProjectView({ id }: { id: string }) {
             break;
           case "dev":
             setDev(e.data as DevStatus);
+            break;
+          case "tokens":
+            setTokens(e.data as Token[]);
             break;
           case "message":
             setMessages((m) => [...m, e.data as Message]);
@@ -289,7 +295,7 @@ export function ProjectView({ id }: { id: string }) {
         </div>
         <aside data-canvas-cover className={`flex min-h-0 w-full flex-col border-l border-[var(--line)] bg-[var(--panel)] md:w-[380px] ${panel ? "" : "hidden md:flex"}`}>
           <nav className="flex border-b border-[var(--line)]">
-            {(["chat", "history"] as const).map((t) => (
+            {(["chat", "history", "library"] as const).map((t) => (
               <button
                 key={t}
                 type="button"
@@ -307,8 +313,22 @@ export function ProjectView({ id }: { id: string }) {
               onSend={(text) => api.ask(id, { text }).then(() => undefined, fail)}
               onStop={() => api.cancel(id).catch(fail)}
             />
-          ) : (
+          ) : tab === "history" ? (
             <History entries={history} busy={!!run} onUndo={undo} />
+          ) : (
+            <Library
+              tokens={tokens}
+              busy={!!run}
+              onSet={(path, value) =>
+                api.setToken(id, path, value).then(
+                  (t) => setTokens((list) => list.map((x) => (x.path === t.path ? t : x))),
+                  (e) => {
+                    fail(e);
+                    throw e;
+                  },
+                )
+              }
+            />
           )}
         </aside>
       </div>

@@ -159,6 +159,16 @@ var tools = []map[string]any{
 		"inputSchema": obj(map[string]any{"id": idProp, "name": nameProp, "preset": presetProp, "width": intProp("Width."), "height": intProp("Height."), "path": pathProp, "x": intProp("Canvas x."), "y": intProp("Canvas y.")}, "id"),
 	},
 	{
+		"name":        "list_tokens",
+		"description": "List the design tokens of tokens.json: path (color.primary), CSS variable (--color-primary), value and type. Tailwind classes follow the variables (bg-primary, rounded-control).",
+		"inputSchema": obj(map[string]any{}),
+	},
+	{
+		"name":        "set_token",
+		"description": "Change the value of one design token (a CSS value: #e11d48, 12px, \"Inter\", sans-serif). Every frame that uses it changes. To add or rename tokens, edit tokens.json.",
+		"inputSchema": obj(map[string]any{"path": map[string]any{"type": "string", "description": "Token path, e.g. color.primary."}, "value": map[string]any{"type": "string", "description": "New value, as CSS."}}, "path", "value"),
+	},
+	{
 		"name":        "screenshot_frames",
 		"description": "See frames as they render now: one PNG per frame at the frame's real size (CSS pixels), from this project's live preview. Name frames by id, or leave ids out for every frame (at most 12).",
 		"inputSchema": obj(map[string]any{"ids": map[string]any{"type": "array", "items": idProp, "maxItems": 12, "description": "Frame ids. Leave out for every frame."}}),
@@ -185,6 +195,10 @@ func (s *Server) call(name string, args json.RawMessage) (string, error) {
 	switch name {
 	case "list_frames":
 		return s.do(http.MethodGet, base, nil)
+	case "list_tokens":
+		return s.do(http.MethodGet, "/api/projects/"+url.PathEscape(s.Project)+"/tokens", nil)
+	case "set_token":
+		return s.do(http.MethodPatch, "/api/projects/"+url.PathEscape(s.Project)+"/tokens?by=agent", a)
 	case "add_frame":
 		return s.do(http.MethodPost, base+"?by=agent", a)
 	case "update_frame":

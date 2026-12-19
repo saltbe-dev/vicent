@@ -80,6 +80,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/projects/{id}/frames/{fid}", s.updateFrame)
 	mux.HandleFunc("DELETE /api/projects/{id}/frames/{fid}", s.removeFrame)
 	mux.HandleFunc("GET /api/projects/{id}/shots", s.shots)
+	mux.HandleFunc("GET /api/projects/{id}/tokens", s.listTokens)
+	mux.HandleFunc("PATCH /api/projects/{id}/tokens", s.setToken)
 	mux.HandleFunc("POST /api/projects/{id}/ask", s.ask)
 	mux.HandleFunc("POST /api/projects/{id}/cancel", s.cancel)
 	mux.HandleFunc("GET /api/projects/{id}/chat", s.getChat)

@@ -63,6 +63,14 @@ export interface HistoryEntry {
   of?: string;
 }
 
+export interface Token {
+  path: string;
+  type?: string;
+  value: string;
+  var: string;
+  description?: string;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -115,6 +123,8 @@ export const api = {
   cancel: (id: string) => call<{ ok: boolean }>("POST", `/api/projects/${id}/cancel`),
   chat: (id: string) => call<{ messages: Message[]; run?: RunInfo }>("GET", `/api/projects/${id}/chat`),
   history: (id: string) => call<{ history: HistoryEntry[] }>("GET", `/api/projects/${id}/history`),
+  tokens: (id: string) => call<{ tokens: Token[] }>("GET", `/api/projects/${id}/tokens`),
+  setToken: (id: string, path: string, value: string) => call<Token>("PATCH", `/api/projects/${id}/tokens`, { path, value }),
   undo: (id: string, commit: string) => call<{ commit: string }>("POST", `/api/projects/${id}/undo`, { commit }),
 };
 
