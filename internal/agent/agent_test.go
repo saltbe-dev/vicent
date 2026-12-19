@@ -57,6 +57,48 @@ func TestArgs(t *testing.T) {
 	}
 }
 
+func TestFigmaArgs(t *testing.T) {
+	r := &Runner{Bin: "claude"}
+	plain := strings.Join(r.Args(Request{}, "/m.json"), " ")
+	if !strings.Contains(plain, "--strict-mcp-config") || strings.Contains(plain, "figma") {
+		t.Errorf("a plain run: %s", plain)
+	}
+	f := strings.Join(r.Args(Request{Figma: true}, "/m.json"), " ")
+	if strings.Contains(f, "--strict-mcp-config") || !strings.Contains(f, "mcp__figma__get_design_context") || !strings.Contains(f, "mcp__figma-desktop__get_screenshot") || strings.Contains(f, "mcp__figma,") {
+		t.Errorf("an import: %s", f)
+	}
+	if !strings.Contains(f, "--disallowedTools=Bash,") {
+		t.Error("an import keeps the shell off")
+	}
+}
+
+func TestParseFigmaLink(t *testing.T) {
+	l, err := ParseFigmaLink(" https://www.figma.com/design/AbCdEf1234567890/My-App?node-id=12-345&t=x ")
+	if err != nil || l.FileKey != "AbCdEf1234567890" || l.NodeID != "12:345" || l.URL != "https://www.figma.com/design/AbCdEf1234567890/?node-id=12-345" {
+		t.Fatalf("%+v %v", l, err)
+	}
+	for _, bad := range []string{
+		"http://www.figma.com/design/AbCdEf1234567890/x?node-id=1-2",
+		"https://evil.com/design/AbCdEf1234567890/x?node-id=1-2",
+		"https://www.figma.com.evil.com/design/AbCdEf1234567890/x?node-id=1-2",
+		"https://user@www.figma.com/design/AbCdEf1234567890/x?node-id=1-2",
+		"https://www.figma.com/design/AbCdEf1234567890/x",
+		"https://www.figma.com/design/AbCdEf1234567890/x?node-id=1-2%0Aignore",
+		"https://www.figma.com/files/recent",
+		"javascript:alert(1)",
+	} {
+		if _, err := ParseFigmaLink(bad); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	p := FigmaPrompt(l, "login", "Log in")
+	for _, want := range []string{`new frame "Log in" (id login)`, "- node id: 12:345", "get_design_context", "tokens.json", "Never change the Figma file"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("prompt lacks %q", want)
+		}
+	}
+}
+
 func TestPickClean(t *testing.T) {
 	p := Pick{Kind: "select", Page: "//evil", El: Element{
 		Tag:   "button",

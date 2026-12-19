@@ -55,7 +55,9 @@ change one there, or ask the agent, and every screen follows. It also lists the 
 components in `src/components` and the frames that use each; select an element and choose
 **Make a component** to turn it into one. **Export** renders frames to PNG (1× or 2×), one
 PDF (a page per frame, text kept as text) or a PowerPoint deck (a slide per frame, with its
-text as editable text boxes over the picture).
+text as editable text boxes over the picture). **+ Frame → From Figma** rebuilds a Figma
+frame (paste its link) with the project's components and tokens, through the Figma MCP
+server in your own Claude Code; Vicent never sees your Figma sign-in.
 
 ## Develop
 
@@ -102,6 +104,8 @@ docs/                   the plan
 - Each project's preview has its own origin, may be framed only by the UI, never gets the
   UI's cookie, and cannot install a service worker. Messages from a frame are untrusted
   and checked again by the core.
+- A Figma import loads your own Claude Code MCP servers (that is where Figma's is), and
+  allows only Figma's reading tools (design context, variables, screenshot, metadata).
 - The agent's screenshots render only frames on the canvas, from the project's own preview:
   the browser may load nothing but the preview's origin (every request is checked), cannot
   open pop-ups or download, and keeps its temporary profile in Vicent's data folder.

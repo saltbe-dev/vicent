@@ -355,6 +355,12 @@ export function ProjectView({ id }: { id: string }) {
             await api.addFrame(id, f);
             setAdding(false);
           }}
+          onFigma={async (url, name) => {
+            await api.importFigma(id, url, name);
+            setAdding(false);
+            setTab("chat");
+            setPanel(true);
+          }}
         />
       )}
     </div>

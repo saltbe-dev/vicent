@@ -54,6 +54,10 @@ type Request struct {
 	Prompt    string
 	// Session resumes the project's conversation ("" starts one).
 	Session string
+	// Figma lets this run read Figma through the person's own Figma MCP
+	// server (an import): their MCP configuration is loaded, and only the
+	// Figma tools that read are allowed.
+	Figma bool
 }
 
 // Tools the agent may use without asking: reading and editing files in the
@@ -71,11 +75,14 @@ func (r *Runner) Args(req Request, mcpConfig string) []string {
 		"--output-format", "stream-json",
 		"--verbose",
 		"--permission-mode", "acceptEdits",
-		"--allowedTools=" + allowed,
 		"--disallowedTools=" + disallowed,
 		"--mcp-config", mcpConfig,
-		"--strict-mcp-config",
 		"--append-system-prompt", SystemPrompt,
+	}
+	if req.Figma {
+		args = append(args, "--allowedTools="+allowed+","+FigmaTools)
+	} else {
+		args = append(args, "--allowedTools="+allowed, "--strict-mcp-config")
 	}
 	if req.Session != "" {
 		args = append(args, "--resume", req.Session)

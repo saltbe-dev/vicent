@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -95,6 +96,16 @@ func main() {
 		}
 		tool("mcp__vicent__screenshot_frames", args)
 		emit(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": "SEEN " + out}}}})
+	}
+	if strings.Contains(prompt, "Import a frame from Figma") {
+		args := strings.Join(os.Args, " ")
+		emit(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": fmt.Sprintf("FIGMA strict=%v figma-tools=%v", strings.Contains(args, "--strict-mcp-config"), strings.Contains(args, "mcp__figma__get_design_context"))}}}})
+		if m := regexp.MustCompile(`\(id ([a-z0-9-]+)\)`).FindStringSubmatch(prompt); m != nil {
+			if _, err := mcpCall(mcpConfig, "add_frame", map[string]any{"id": m[1], "name": "From Figma", "width": 1440, "height": 1024}); err != nil {
+				emit(map[string]any{"type": "result", "subtype": "error_during_execution", "is_error": true, "result": err.Error(), "session_id": session})
+				return
+			}
+		}
 	}
 	if strings.Contains(prompt, "FAIL") {
 		emit(map[string]any{"type": "result", "subtype": "success", "is_error": true, "result": "it failed", "session_id": session})

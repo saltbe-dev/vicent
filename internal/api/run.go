@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -59,6 +61,12 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	s.start(w, p, prompt, title, displayText(in, title), false)
+}
+
+// start runs the agent on a request in the background, one at a time per
+// project, and answers with the run.
+func (s *Server) start(w http.ResponseWriter, p state.Project, prompt, title, shown string, figma bool) {
 	if err := gitOK(p); err != nil {
 		s.fail(w, err)
 		return
@@ -81,12 +89,66 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 	}
 	l.run = rn
 	l.mu.Unlock()
-	user := agent.Message{Kind: "user", Text: displayText(in, title), At: time.Now().UTC()}
+	user := agent.Message{Kind: "user", Text: shown, At: time.Now().UTC()}
 	l.addMessage(user)
 	s.Hub.Publish(events.Event{Type: "message", Project: p.ID, Data: user})
 	s.Hub.Publish(events.Event{Type: "run", Project: p.ID, Data: map[string]any{"state": "running", "run": rn.view()}})
-	go s.execute(ctx, l, p, rn, prompt)
+	go s.execute(ctx, l, p, rn, prompt, figma)
 	writeJSON(w, http.StatusAccepted, rn.view())
+}
+
+// importFigma builds a new frame from a frame in a Figma file, through
+// the person's own Figma MCP server in their Claude Code.
+func (s *Server) importFigma(w http.ResponseWriter, r *http.Request) {
+	p, err := s.project(r.PathValue("id"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	var in struct {
+		URL  string `json:"url"`
+		Name string `json:"name"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		s.fail(w, err)
+		return
+	}
+	link, err := agent.ParseFigmaLink(in.URL)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	name := strings.Join(strings.Fields(in.Name), " ")
+	if name == "" || len(name) > 80 || strings.ContainsAny(name, "\"<>") {
+		writeErr(w, http.StatusBadRequest, errors.New("give the frame a name (at most 80 characters, no quotes)"))
+		return
+	}
+	cfg, err := project.Load(p.Dir)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	id := freeID(cfg, name)
+	title := "Import “" + name + "” from Figma"
+	s.start(w, p, agent.FigmaPrompt(link, id, name), title, title+"\n"+link.URL, true)
+}
+
+var notID = regexp.MustCompile(`[^a-z0-9]+`)
+
+// freeID is a frame id made from a name, not yet taken.
+func freeID(cfg *project.Config, name string) string {
+	base := strings.Trim(notID.ReplaceAllString(strings.ToLower(name), "-"), "-")
+	if len(base) > 36 {
+		base = strings.Trim(base[:36], "-")
+	}
+	if base == "" {
+		base = "frame"
+	}
+	id := base
+	for n := 2; cfg.Find(id) >= 0; n++ {
+		id = fmt.Sprintf("%s-%d", base, n)
+	}
+	return id
 }
 
 func displayText(in askInput, title string) string {
@@ -149,7 +211,7 @@ func label(e agent.Element) string {
 	return e.Tag
 }
 
-func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run, prompt string) {
+func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run, prompt string, figma bool) {
 	defer rn.cancel()
 	emit := func(m agent.Message) {
 		l.addMessage(m)
@@ -182,7 +244,7 @@ func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run,
 	}
 	unlock()
 	cur, _ := s.Store.Project(p.ID)
-	res, err := s.Runner.Run(ctx, agent.Request{ProjectID: p.ID, Dir: p.Dir, Prompt: prompt, Session: cur.Session}, emit)
+	res, err := s.Runner.Run(ctx, agent.Request{ProjectID: p.ID, Dir: p.Dir, Prompt: prompt, Session: cur.Session, Figma: figma}, emit)
 	if res.Session != "" {
 		_ = s.Store.SetSession(p.ID, res.Session)
 	}

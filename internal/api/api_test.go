@@ -702,3 +702,61 @@ func TestExport(t *testing.T) {
 		t.Error("exporting changed the project")
 	}
 }
+
+// A Figma import is one run of the person's Claude Code, with their Figma
+// MCP server and its reading tools, made one undoable commit.
+func TestFigmaImport(t *testing.T) {
+	e := newEnv(t)
+	p := e.newProject()
+	for _, bad := range []map[string]string{
+		{"url": "https://evil.com/design/AbCdEf1234567890/x?node-id=1-2", "name": "X"},
+		{"url": "https://www.figma.com/design/AbCdEf1234567890/x", "name": "X"},
+		{"url": "https://www.figma.com/design/AbCdEf1234567890/x?node-id=1-2", "name": ""},
+	} {
+		if c := e.do("POST", "/api/projects/"+p.ID+"/figma", bad, nil); c != 400 {
+			t.Errorf("%v: %d", bad, c)
+		}
+	}
+	c, done := e.hub.Subscribe()
+	defer done()
+	if code := e.do("POST", "/api/projects/"+p.ID+"/figma", map[string]string{"url": "https://www.figma.com/design/AbCdEf1234567890/App?node-id=4-20", "name": "Log in"}, nil); code != 202 {
+		t.Fatalf("import: %d", code)
+	}
+	for end := false; !end; {
+		select {
+		case b := <-c:
+			var ev struct {
+				Type string         `json:"type"`
+				Data map[string]any `json:"data"`
+			}
+			json.Unmarshal(b, &ev)
+			if ev.Type == "run" && ev.Data["state"] != "running" {
+				if ev.Data["state"] != "done" {
+					t.Fatalf("run: %v", ev.Data)
+				}
+				end = true
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("the run did not end")
+		}
+	}
+	var chat struct {
+		Messages []agent.Message `json:"messages"`
+	}
+	e.do("GET", "/api/projects/"+p.ID+"/chat", nil, &chat)
+	var all []string
+	for _, m := range chat.Messages {
+		all = append(all, m.Text)
+	}
+	joined := strings.Join(all, "\n")
+	if !strings.Contains(joined, "FIGMA strict=false figma-tools=true") || !strings.Contains(joined, "Import “Log in” from Figma\nhttps://www.figma.com/design/AbCdEf1234567890/?node-id=4-20") {
+		t.Errorf("chat: %s", joined)
+	}
+	cfg, _ := project.Load(p.Dir)
+	if i := cfg.Find("log-in"); i < 0 || cfg.Frames[i].Width != 1440 {
+		t.Errorf("frames: %+v", cfg.Frames)
+	}
+	if h := e.history(p.ID); h[0].Subject != "vicent: Import “Log in” from Figma" {
+		t.Errorf("history: %+v", h[0])
+	}
+}

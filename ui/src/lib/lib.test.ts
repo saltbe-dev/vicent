@@ -116,3 +116,13 @@ describe("export", () => {
     expect(exportURL("p1", "pptx", [], 2)).toBe("/api/projects/p1/export?format=pptx");
   });
 });
+
+describe("figma", () => {
+  it("knows a link to a frame", async () => {
+    const { figmaLink } = await import("../components/AddFrame");
+    expect(figmaLink("https://www.figma.com/design/AbCdEf1234567890/App?node-id=4-20&t=x")).toBe(true);
+    expect(figmaLink("https://www.figma.com/design/AbCdEf1234567890/App")).toBe(false);
+    expect(figmaLink("https://evil.com/design/AbCdEf1234567890/App?node-id=4-20")).toBe(false);
+    expect(figmaLink("not a link")).toBe(false);
+  });
+});
