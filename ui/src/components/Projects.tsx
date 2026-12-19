@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Aperture, FolderLock, FolderOpen, LayoutGrid, Plus, Search, Trash2 } from "lucide-react";
+import { Aperture, FolderLock, Images, FolderOpen, LayoutGrid, Plus, Search, Trash2 } from "lucide-react";
 import { api, type ProjectInfo } from "../lib/api";
 import { go } from "../App";
+import { Photos } from "./Photos";
 import { Presets } from "./Presets";
 
-type Section = "projects" | "presets" | "folders";
+type Section = "projects" | "presets" | "photos" | "folders";
 
 /** The projects, the photo presets, the allowed folders, and making a project. */
 export function Projects() {
@@ -66,13 +67,16 @@ export function Projects() {
         <button type="button" className="nav-item" aria-current={section === "presets"} onClick={() => setSection("presets")}>
           <Aperture /> Presets
         </button>
+        <button type="button" className="nav-item" aria-current={section === "photos"} onClick={() => setSection("photos")}>
+          <Images /> Photos
+        </button>
         <button type="button" className="nav-item" aria-current={section === "folders"} onClick={() => setSection("folders")}>
           <FolderLock /> Allowed folders
         </button>
       </aside>
 
       <main className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-5xl px-4 py-6 sm:px-8 sm:py-10">
+        <div className={`mx-auto ${section === "photos" ? "max-w-6xl" : "max-w-5xl"} px-4 py-6 sm:px-8 sm:py-10`}>
           {error && (
             <p className="card mb-6 border-[var(--danger)]/40 px-4 py-3 text-[13px] text-[var(--danger)]" role="alert">
               {error}
@@ -142,6 +146,8 @@ export function Projects() {
             </>
           ) : section === "presets" ? (
             <Presets />
+          ) : section === "photos" ? (
+            <Photos />
           ) : (
             <Folders folders={folders} busy={busy} act={act} />
           )}

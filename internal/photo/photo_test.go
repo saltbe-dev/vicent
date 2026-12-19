@@ -320,6 +320,22 @@ func TestOrientation(t *testing.T) {
 	if Orientation(b.Bytes()) != 1 {
 		t.Error("no EXIF")
 	}
+
+	// A JPEG made from it keeps the EXIF, upright, and still decodes.
+	out, _ := JPEG(img, 90)
+	kept := KeepEXIF(data, out)
+	if !bytes.Contains(kept, []byte("Exif\x00\x00MM")) || Orientation(kept) != 1 {
+		t.Errorf("EXIF not kept upright: orientation %d", Orientation(kept))
+	}
+	if again, err := Decode(kept); err != nil || again.Rect.Dx() != 20 {
+		t.Errorf("kept: %v %v", err, again.Rect)
+	}
+	if Orientation(data) != 6 {
+		t.Error("the source changed")
+	}
+	if got := KeepEXIF(b.Bytes(), out); !bytes.Equal(got, out) {
+		t.Error("EXIF made up")
+	}
 }
 
 // A PNG that says it is 20000 × 20000 is refused before it is decoded.

@@ -77,6 +77,9 @@ type Library struct {
 	mu      sync.Mutex
 	presets map[string]*Preset
 	looks   map[string]any // parsed: photo.Params or *photo.LUT
+
+	lookCache map[string]*image.NRGBA // a photo with a preset, for editing
+	lookOrder []string
 }
 
 // Open loads the library (an empty one when Dir does not exist).

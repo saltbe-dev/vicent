@@ -73,6 +73,16 @@ preset. Lightroom previews are an approximation of Adobe's look (a LUT is exact)
 run only in Photoshop, so they are listed, not previewed. Vicent keeps copies: your files
 are never changed.
 
+**Photos** edits them. Open a photo: pick a preset and its strength, then adjust light,
+color and effects; the preview follows the sliders (hold it to see the photo as imported).
+Every change is a step in the photo's history: undo and redo (Ctrl/⌘+Z, Ctrl/⌘+Shift+Z) or
+jump to any step. Save a state as a named version to come back to it or export it. **Paste
+to…** gives other photos the same edit, each a step they can undo. **Export** downloads the
+photo at full size with its EXIF. **Batch export** writes new JPEGs (each photo's own edit,
+the edit of one photo, or a preset) from the photos you ticked or from an allowed folder,
+into an allowed folder: it never writes over a file (a name that exists gets "(2)"), and
+**Take back** removes the files a batch wrote, keeping any changed since.
+
 ## Develop
 
 ```sh
@@ -102,7 +112,8 @@ internal/mcpserver      the Vicent MCP server (frame tools, screenshots), talkin
 internal/shot           renders frames in a headless browser at their sizes: PNG, PDF, slide text
 internal/pptx           writes PowerPoint decks (Office Open XML) from rendered frames
 internal/photo          the photo pipeline: decode, Lightroom develop settings, LUTs, .xmp/.atn readers
-internal/presets        the preset library: import, measured tags, previews, search, AI prompts
+internal/presets        the preset library: import, measured tags, previews, search, AI prompts;
+                        photo edits (recipes, history, versions) and batch files
 internal/gitx           a commit per change, undo by revert, the .git guard
 internal/tokens         tokens.json: list and change design tokens, keeping the file's order
 internal/folders        the allowed-folders rule

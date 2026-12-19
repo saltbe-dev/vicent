@@ -30,6 +30,11 @@ type Images struct {
 
 	mu       sync.Mutex
 	describe *DescribeStatus
+	batches  []*Batch
+
+	fitted      map[string]*image.NRGBA // working copies at preview sizes
+	fittedOrder []string
+	render      chan struct{} // one preview at a time
 }
 
 // DescribeStatus is the AI describing presets in the background.
@@ -51,7 +56,9 @@ func OpenImages(presetsDir, photosDir, tempDir string) (*Images, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Images{Presets: lib, Photos: ph, TempDir: tempDir}, nil
+	im := &Images{Presets: lib, Photos: ph, TempDir: tempDir, render: make(chan struct{}, 1)}
+	im.loadBatches()
+	return im, nil
 }
 
 func (s *Server) imageRoutes(mux *http.ServeMux) {
@@ -70,6 +77,7 @@ func (s *Server) imageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/image/photos/{id}/download", s.downloadPhoto)
 	mux.HandleFunc("PUT /api/image/sample", s.setSample)
 	mux.HandleFunc("POST /api/image/suggest", s.suggest)
+	s.editRoutes(mux)
 }
 
 var errNoImages = errors.New("the preset library is not available")

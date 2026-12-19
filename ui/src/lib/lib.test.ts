@@ -4,6 +4,7 @@ import { actionOf, lastUndoable } from "./history";
 import { readPick, sourceOf } from "./pick";
 import type { HistoryEntry } from "./api";
 import { accepted, allTags, kindLabel, parseTags, previewURL } from "./presets";
+import { batchOf, batchProgress, canRedo, canUndo, defaultOut, exportURL, formatValue, normal, renderURL, sameRecipe, undoKey, withAdjust, type Batch } from "./photos";
 
 describe("canvas", () => {
   it("zooms around the pointer", () => {
@@ -149,5 +150,45 @@ describe("presets", () => {
   it("changes a preview's address when the preset changes", () => {
     expect(previewURL({ id: "abc", hash: "0123456789" }, "sample", 640)).toBe("/api/image/presets/abc/preview?photo=sample&edge=640&v=01234567");
     expect(kindLabel("lut")).toBe("LUT");
+  });
+});
+
+describe("photo editing", () => {
+  it("keeps recipes in one form", () => {
+    expect(normal({ amount: 40, adjust: { exposure: 0, grain: 10 } })).toEqual({ amount: 100, adjust: { grain: 10 } });
+    expect(normal({ preset: "p", amount: 40, adjust: { grain: 10, contrast: 5 } })).toEqual({ preset: "p", amount: 40, adjust: { contrast: 5, grain: 10 } });
+    expect(sameRecipe({ amount: 100, adjust: { exposure: 0 } }, { amount: 30, adjust: {} })).toBe(true);
+    expect(sameRecipe({ preset: "a", amount: 100, adjust: {} }, { preset: "a", amount: 90, adjust: {} })).toBe(false);
+    expect(withAdjust({ amount: 100, adjust: { grain: 5 } }, "grain", 0)).toEqual({ amount: 100, adjust: {} });
+  });
+  it("names the same picture with the same address", () => {
+    const a = renderURL("p1", { amount: 100, adjust: { grain: 5, exposure: 0.5 } }, 1024);
+    const b = renderURL("p1", { amount: 100, adjust: { exposure: 0.5, grain: 5, tint: 0 } }, 1024);
+    expect(a).toBe(b);
+    expect(decodeURIComponent(a)).toContain('r={"amount":100,"adjust":{"exposure":0.5,"grain":5}}');
+    expect(exportURL("p1", "v 1")).toBe("/api/image/photos/p1/export?version=v%201");
+  });
+  it("reads values and keys", () => {
+    expect(formatValue("exposure", 0.5)).toBe("+0.50");
+    expect(formatValue("contrast", -12)).toBe("-12");
+    expect(formatValue("grain", undefined)).toBe("0");
+    const k = (key: string, o: Partial<{ metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }> = {}) => undoKey({ key, metaKey: false, ctrlKey: false, shiftKey: false, ...o });
+    expect(k("z", { ctrlKey: true })).toBe("undo");
+    expect(k("Z", { metaKey: true, shiftKey: true })).toBe("redo");
+    expect(k("y", { ctrlKey: true })).toBe("redo");
+    expect(k("z")).toBe(null);
+    const v = { states: [{}, {}, {}], pos: 1 } as never;
+    expect(canUndo(v) && canRedo(v)).toBe(true);
+    expect(canUndo(null)).toBe(false);
+  });
+  it("writes batches next to the photos", () => {
+    expect(defaultOut("/home/a/shoot/", ["/home/a"])).toBe("/home/a/shoot/Vicent");
+    expect(defaultOut("", ["/home/a/"])).toBe("/home/a/Vicent export");
+    expect(defaultOut("", [])).toBe("");
+    const b: Batch = { id: "1", label: "x", out: "/o", started: "", running: false, total: 3, done: 3, files: [{ path: "a", sha256: "" }, { path: "b", sha256: "" }], failed: [{ file: "c", reason: "bad" }] };
+    expect(batchProgress(b)).toBe("2 photos written, 1 failed");
+    expect(batchProgress({ ...b, running: true, done: 1 })).toBe("1 of 3");
+    expect(batchOf({ ...b, files: null, failed: null } as unknown as Batch).files).toEqual([]);
+    expect(batchProgress({ ...b, undone: "t", kept: ["b"] })).toBe("Taken back (1 kept: changed since)");
   });
 });

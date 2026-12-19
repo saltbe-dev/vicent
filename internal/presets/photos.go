@@ -39,6 +39,8 @@ type Photo struct {
 type Photos struct {
 	Dir string
 
+	editMu sync.Mutex // edit.json files
+
 	mu     sync.Mutex
 	work   map[string]*image.NRGBA // working copies in memory (a few)
 	order  []string
@@ -172,27 +174,28 @@ func (ps *Photos) Work(id string) (*image.NRGBA, error) {
 	return img, nil
 }
 
-// Original is a photo at its full size, upright.
-func (ps *Photos) Original(id string) (*image.NRGBA, Photo, error) {
+// Get is a photo's record.
+func (ps *Photos) Get(id string) (Photo, error) {
 	if id == SampleID {
-		return photo.Sample(), Photo{ID: SampleID, Name: "sample.jpg"}, nil
+		return Photo{ID: SampleID, Name: "sample.jpg"}, nil
 	}
 	if !ps.exists(id) {
-		return nil, Photo{}, ErrNoPhoto
+		return Photo{}, ErrNoPhoto
 	}
 	var p Photo
 	b, err := os.ReadFile(filepath.Join(ps.Dir, id, "photo.json"))
 	if err == nil {
 		err = json.Unmarshal(b, &p)
 	}
-	if err != nil {
-		return nil, Photo{}, err
+	return p, err
+}
+
+// Original is a photo at its full size, upright.
+func (ps *Photos) Original(id string) (*image.NRGBA, Photo, error) {
+	if id == SampleID {
+		return photo.Sample(), Photo{ID: SampleID, Name: "sample.jpg"}, nil
 	}
-	m, _ := filepath.Glob(filepath.Join(ps.Dir, id, "original*"))
-	if len(m) == 0 {
-		return nil, Photo{}, ErrNoPhoto
-	}
-	data, err := os.ReadFile(m[0])
+	data, p, err := ps.OriginalBytes(id)
 	if err != nil {
 		return nil, Photo{}, err
 	}

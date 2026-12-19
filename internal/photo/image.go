@@ -84,30 +84,84 @@ func JPEG(img image.Image, quality int) ([]byte, error) {
 
 // Orientation is a JPEG's EXIF orientation (1 to 8; 1 when it has none).
 func Orientation(data []byte) int {
+	if seg := exifSegment(data); seg != nil {
+		return exifOrientation(seg[6:])
+	}
+	return 1
+}
+
+// exifSegment is a JPEG's EXIF segment ("Exif\0\0" and the TIFF data), or nil.
+func exifSegment(data []byte) []byte {
 	if len(data) < 4 || data[0] != 0xFF || data[1] != 0xD8 {
-		return 1
+		return nil
 	}
 	r := bytes.NewReader(data[2:])
 	for {
 		var m [4]byte
 		if _, err := io.ReadFull(r, m[:]); err != nil || m[0] != 0xFF {
-			return 1
+			return nil
 		}
 		n := int(binary.BigEndian.Uint16(m[2:])) - 2
 		if n < 0 || m[1] == 0xDA {
-			return 1
+			return nil
 		}
 		seg := make([]byte, n)
 		if _, err := io.ReadFull(r, seg); err != nil {
-			return 1
+			return nil
 		}
 		if m[1] == 0xE1 && len(seg) > 14 && string(seg[:6]) == "Exif\x00\x00" {
-			return exifOrientation(seg[6:])
+			return seg
 		}
 	}
 }
 
+// KeepEXIF puts the EXIF data of src (a JPEG: camera, lens, date…) into
+// out (a JPEG Vicent made from it), with the orientation set to upright,
+// since Vicent turns pictures upright. Without EXIF in src, out as it is.
+func KeepEXIF(src, out []byte) []byte {
+	seg := exifSegment(src)
+	if seg == nil || len(seg)+2 > 0xFFFF || len(out) < 2 || out[0] != 0xFF || out[1] != 0xD8 {
+		return out
+	}
+	seg = append([]byte(nil), seg...)
+	if e := orientationEntry(seg[6:]); e >= 0 {
+		t := seg[6:]
+		if string(t[:2]) == "II" {
+			binary.LittleEndian.PutUint16(t[e+8:], 1)
+		} else {
+			binary.BigEndian.PutUint16(t[e+8:], 1)
+		}
+	}
+	b := make([]byte, 0, len(out)+len(seg)+4)
+	b = append(b, 0xFF, 0xD8, 0xFF, 0xE1)
+	b = binary.BigEndian.AppendUint16(b, uint16(len(seg)+2))
+	b = append(b, seg...)
+	return append(b, out[2:]...)
+}
+
 func exifOrientation(t []byte) int {
+	e := orientationEntry(t)
+	if e < 0 {
+		return 1
+	}
+	var v int
+	if string(t[:2]) == "II" {
+		v = int(binary.LittleEndian.Uint16(t[e+8:]))
+	} else {
+		v = int(binary.BigEndian.Uint16(t[e+8:]))
+	}
+	if v >= 1 && v <= 8 {
+		return v
+	}
+	return 1
+}
+
+// orientationEntry is where, in TIFF data, the orientation entry of the
+// first directory starts, or -1.
+func orientationEntry(t []byte) int {
+	if len(t) < 8 {
+		return -1
+	}
 	var bo binary.ByteOrder
 	switch string(t[:2]) {
 	case "II":
@@ -115,26 +169,23 @@ func exifOrientation(t []byte) int {
 	case "MM":
 		bo = binary.BigEndian
 	default:
-		return 1
+		return -1
 	}
 	off := int(bo.Uint32(t[4:8]))
 	if off < 8 || off+2 > len(t) {
-		return 1
+		return -1
 	}
 	n := int(bo.Uint16(t[off:]))
 	for i := range n {
 		e := off + 2 + i*12
 		if e+12 > len(t) {
-			return 1
+			return -1
 		}
 		if bo.Uint16(t[e:]) == 0x0112 {
-			if v := int(bo.Uint16(t[e+8:])); v >= 1 && v <= 8 {
-				return v
-			}
-			return 1
+			return e
 		}
 	}
-	return 1
+	return -1
 }
 
 // Orient turns img upright from an EXIF orientation.
