@@ -1,19 +1,20 @@
 import { ask } from "../lib/ask";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, Download, Frame as FrameIcon, History as HistoryIcon, MessageSquare, Minus, MousePointer2, Plus, Shapes, Undo2, X } from "lucide-react";
 import { api, listen, type DevStatus, type Frame, type HistoryEntry, type Message, type ProjectView as PV, type RunInfo, type Token, type Component } from "../lib/api";
-import { pickCommand, readPick, type PickCommand, type PickMessage } from "../lib/pick";
+import { pickBody, pickCommand, pickStep, readPick, type Box, type PickCommand, type PickMessage, type PickRect, type PickStep } from "../lib/pick";
 import { lastUndoable } from "../lib/history";
 import { go } from "../App";
 import { Canvas } from "./Canvas";
 import { Chat } from "./Chat";
 import { History } from "./History";
-import { PickPanel } from "./PickPanel";
+import { PickPanel, type QuickOp } from "./PickPanel";
 import { AddFrame } from "./AddFrame";
 import { Library } from "./Library";
 import { Export } from "./Export";
 
-export type Pick = { frame: string; msg: Extract<PickMessage, { kind: "select" | "move" }> };
+/** What is picked in a frame, and where it is in that frame's page. */
+export type Pick = { frame: string; msg: Extract<PickMessage, { kind: "select" | "move" }>; rect: PickRect };
 
 /** One project: the canvas of frames, the chat and the history. */
 export function ProjectView({ id }: { id: string }) {
@@ -27,6 +28,13 @@ export function ProjectView({ id }: { id: string }) {
   const [selecting, setSelecting] = useState(false);
   const [pick, setPick] = useState<Pick | null>(null);
   const [waiting, setWaiting] = useState<string | null>(null); // a move sent to this frame
+  const [more, setMore] = useState(false); // taps add to the selection
+  const [focusSignal, setFocusSignal] = useState(0);
+  const [viewTick, setViewTick] = useState(0);
+  const [place, setPlace] = useState<{ target: Box | null; frame: Box | null; area: { width: number; height: number } }>({ target: null, frame: null, area: { width: 0, height: 0 } });
+  const card = useRef<HTMLDivElement>(null);
+  const waitingRef = useRef(waiting);
+  waitingRef.current = waiting;
   const [tab, setTab] = useState<"chat" | "history" | "library">("chat");
   const [tokens, setTokens] = useState<Token[]>([]);
   const [components, setComponents] = useState<Component[]>([]);
@@ -64,7 +72,7 @@ export function ProjectView({ id }: { id: string }) {
   }, [id, loadHistory]);
 
   const tell = useCallback(
-    (frame: string | null, cmd: PickCommand) => {
+    (frame: string | null, cmd: PickCommand | PickCommand["cmd"]) => {
       if (!pv?.preview) return;
       const send = (el: HTMLIFrameElement) => el.contentWindow?.postMessage(pickCommand(cmd), pv.preview!);
       if (frame) {
@@ -99,7 +107,11 @@ export function ProjectView({ id }: { id: string }) {
           case "run": {
             const d = e.data as { state: string; run: RunInfo };
             setRun(d.state === "running" ? d.run : undefined);
-            if (d.state !== "running") setWaiting(null);
+            if (d.state !== "running") {
+              // A move still shown as sent: the page is what counts now.
+              if (waitingRef.current) tell(waitingRef.current, "clear");
+              setWaiting(null);
+            }
             break;
           }
           case "config-error":
@@ -107,10 +119,10 @@ export function ProjectView({ id }: { id: string }) {
             break;
         }
       }),
-    [id, loadHistory],
+    [id, loadHistory, tell],
   );
 
-  // Messages from Brine's selector in the frames.
+  // Messages from Vicent's selector in the frames.
   useEffect(() => {
     const on = (e: MessageEvent) => {
       const m = readPick(e, pv?.preview);
@@ -125,9 +137,12 @@ export function ProjectView({ id }: { id: string }) {
         frameEls.forEach((el, fid) => {
           if (fid !== frame) el.contentWindow?.postMessage(pickCommand("clear"), pv!.preview!);
         });
-        setPick({ frame, msg: m });
-      } else if (m.kind === "cancel") setPick((p) => (p?.frame === frame ? null : p));
+        setPick({ frame, msg: m, rect: m.rect });
+      } else if (m.kind === "rect") setPick((p) => (p && p.frame === frame ? { ...p, rect: m.rect } : p));
+      else if (m.kind === "cancel") setPick((p) => (p?.frame === frame ? null : p));
       else if (m.kind === "applied") setWaiting((w) => (w === frame ? null : w));
+      else if (m.kind === "exit") setSelecting(false);
+      else if (m.kind === "focus") setFocusSignal((n) => n + 1);
     };
     addEventListener("message", on);
     return () => removeEventListener("message", on);
@@ -136,38 +151,82 @@ export function ProjectView({ id }: { id: string }) {
   // Select mode on and off, in every frame (and in each one that loads).
   useEffect(() => {
     tell(null, selecting ? "on" : "off");
-    if (!selecting) setPick(null);
+    if (!selecting) {
+      setPick(null);
+      setMore(false);
+    }
   }, [selecting, tell]);
   const onFrameLoad = (fid: string) => {
     if (selectingRef.current) tell(fid, "on");
   };
+  useEffect(() => {
+    tell(null, { cmd: "more", on: more });
+  }, [more, tell]);
 
-  // Keys: S toggles Select, Ctrl/⌘+Z undoes the last change, Esc drops a pick.
+  // Keys: S toggles Select, Ctrl/⌘+Z undoes the last change. In Select the
+  // arrows walk the page's hierarchy, Enter goes to the request, Esc drops
+  // what is picked and then leaves Select.
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t.closest("input, textarea, select")) return;
+      if (t.closest("input, textarea, select, [role=dialog], [role=alertdialog]")) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
         e.preventDefault();
         void undoLast();
-      } else if (e.key === "s" && !e.metaKey && !e.ctrlKey) setSelecting((s) => !s);
-      else if (e.key === "Escape") dropPick();
+        return;
+      }
+      if (e.metaKey || e.ctrlKey) return;
+      if (e.key === "s") setSelecting((s) => !s);
+      else if (e.key === "Escape") {
+        if (pick) dropPick();
+        else setSelecting(false);
+      } else if (selecting) {
+        const step = pickStep(e.key, e.altKey, false);
+        if (step || e.key === "Enter") {
+          if (t.closest("button, a") && e.key === "Enter") return; // Enter presses the button
+          e.preventDefault();
+          if (pick && step) go1(step);
+          else if (pick) setFocusSignal((n) => n + 1);
+          else if (frames[0]) tell(frames[0].id, "first");
+        }
+      }
     };
     addEventListener("keydown", on);
     return () => removeEventListener("keydown", on);
   });
 
+  const go1 = (to: PickStep | number) => pick && tell(pick.frame, { cmd: "go", to });
+
+  // Where the picked element is on the canvas: its panel goes next to it.
+  useLayoutEffect(() => {
+    const box = card.current?.getBoundingClientRect();
+    if (!box) return;
+    let target: Box | null = null;
+    let frame: Box | null = null;
+    const el = pick && frameEls.get(pick.frame);
+    const f = pick && frames.find((x) => x.id === pick.frame);
+    if (pick && el && f) {
+      const r = el.getBoundingClientRect();
+      const k = r.width / f.width;
+      frame = { x: r.left - box.left, y: r.top - box.top, width: r.width, height: r.height };
+      if (pick.rect.w > 0 && pick.rect.h > 0) target = { x: frame.x + pick.rect.x * k, y: frame.y + pick.rect.y * k, width: pick.rect.w * k, height: pick.rect.h * k };
+    }
+    const next = { target, frame, area: { width: box.width, height: box.height } };
+    setPlace((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
+  }, [pick, frames, viewTick, panel, frameEls]);
+
   const dropPick = () => {
     if (!pick) return;
     tell(pick.frame, pick.msg.kind === "move" ? "undo" : "clear");
     setPick(null);
+    setMore(false);
   };
 
   const sendPick = async (note: string) => {
     if (!pick) return;
     setError("");
     try {
-      await api.ask(id, { text: note, frame: pick.frame, pick: pick.msg });
+      await api.ask(id, { text: note, frame: pick.frame, pick: pickBody(pick.msg) });
       if (pick.msg.kind === "move") {
         // The page was never changed: it shows the old order until the
         // agent's edit reaches it, and the selector says when it does.
@@ -175,10 +234,26 @@ export function ProjectView({ id }: { id: string }) {
         setWaiting(pick.frame);
       } else tell(pick.frame, "clear");
       setPick(null);
+      setMore(false);
       setTab("chat");
     } catch (e) {
       fail(e);
     }
+  };
+
+  // A click's worth of change: Vicent writes it itself when the code makes
+  // it certain, and the element stays picked for the next one; else it
+  // becomes a request to the agent.
+  const quick = async (op: QuickOp) => {
+    if (!pick || pick.msg.kind !== "select") return "direct" as const;
+    const r = await api.quick(id, { frame: pick.frame, pick: pickBody(pick.msg), op });
+    if (r.how === "agent") {
+      tell(pick.frame, "clear");
+      setPick(null);
+      setMore(false);
+      setTab("chat");
+    }
+    return r.how;
   };
 
   const undo = async (commit: string) => {
@@ -231,7 +306,7 @@ export function ProjectView({ id }: { id: string }) {
           aria-pressed={selecting}
           disabled={!ready}
           onClick={() => setSelecting((s) => !s)}
-          title="Point at an element to ask for a change, or drag one to move it (S)"
+          title="Select (S): click an element to change it, Shift+click for several, drag one to move it"
         >
           <MousePointer2 /> <span className="hidden sm:inline">Select</span>
         </button>
@@ -284,7 +359,7 @@ export function ProjectView({ id }: { id: string }) {
         </div>
       )}
       <div className="relative flex min-h-0 flex-1 gap-2 px-2 pb-2">
-        <div className={`card relative min-w-0 flex-1 overflow-hidden ${panel ? "hidden md:block" : ""}`}>
+        <div ref={card} className={`card relative min-w-0 flex-1 overflow-hidden ${panel ? "hidden md:block" : ""}`}>
           <Canvas
             frames={frames}
             preview={pv?.preview}
@@ -298,6 +373,7 @@ export function ProjectView({ id }: { id: string }) {
             fitSignal={fitSignal}
             zoomSignal={zoomSignal}
             onZoom={setZoom}
+            onView={() => setViewTick((n) => n + 1)}
           />
           {!ready && <DevOverlay dev={dev} />}
           {pick && (
@@ -305,8 +381,19 @@ export function ProjectView({ id }: { id: string }) {
               pick={pick}
               frameName={frames.find((f) => f.id === pick.frame)?.name ?? pick.frame}
               busy={!!run}
+              tokens={tokens}
+              target={place.target}
+              frame={place.frame}
+              area={place.area}
+              more={more}
+              focusSignal={focusSignal}
               onSend={sendPick}
               onCancel={dropPick}
+              onGo={go1}
+              onPeek={(up) => tell(pick.frame, { cmd: "peek", up })}
+              onDrop={(index) => tell(pick.frame, { cmd: "drop", index })}
+              onMore={setMore}
+              onQuick={quick}
             />
           )}
           {waiting && !pick && (

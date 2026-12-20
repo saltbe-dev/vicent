@@ -5,8 +5,8 @@
 // kept apart from Vicent's UI: each project's preview listens on a port of
 // its own (its own origin), may be framed only by the UI, never sees the
 // UI's cookie, and cannot install a service worker or pin HTTPS on the host.
-// Into each page loaded in a frame goes Brine's selector (brine/pick.js), so
-// the person can point at an element or drag one; it talks only to the UI.
+// Into each page loaded in a frame goes Vicent's selector (pick.js), so the
+// person can point at an element or drag one; it talks only to the UI.
 package preview
 
 import (
@@ -30,7 +30,7 @@ import (
 // PickPath serves the selector.
 const PickPath = "/__vicent/pick.js"
 
-//go:embed brine/pick.js
+//go:embed pick.js
 var pickJS []byte
 
 const pickTag = `<script src="` + PickPath + `"></script>`

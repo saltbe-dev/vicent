@@ -121,7 +121,7 @@ cmd/vicent              vicent-core daemon (`vicent up`) and CLI
 internal/api            the web UI's API (cookie, same-origin) and the owner-only control socket
 internal/project        vicent.json (frames), the app template, the Vite plugin that marks source locations
 internal/devserver      each project's dev server: install, start on a free port, stop
-internal/preview        each project's preview origin; injects Brine's Select (brine/pick.js)
+internal/preview        each project's preview origin; injects Vicent's Select (pick.js)
 internal/agent          one headless Claude Code run per request, with the Vicent MCP
 internal/mcpserver      the Vicent MCP server (frame tools, screenshots; video tools), talking to the daemon
 internal/shot           renders frames in a headless browser at their sizes: PNG, PDF, slide text

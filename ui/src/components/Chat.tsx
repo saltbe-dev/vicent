@@ -36,7 +36,7 @@ export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: str
         <div ref={end} />
       </div>
       <form
-        className="m-3 flex items-end gap-2 rounded-2xl border border-[var(--line)] bg-[#0c0c0c] p-2 focus-within:border-[#525252]"
+        className="field-box m-3 flex items-end gap-2 p-2"
         onSubmit={(e) => {
           e.preventDefault();
           void send();
@@ -45,7 +45,7 @@ export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: str
         <textarea
           rows={2}
           aria-label="Message to the agent"
-          className="min-h-0 flex-1 resize-none bg-transparent px-2 py-1 text-[13px] outline-none placeholder:text-[var(--t3)]"
+          className="quiet min-h-0 flex-1 resize-none bg-transparent px-2 py-1 text-[13px] placeholder:text-[var(--t3)]"
           placeholder={p.run ? "Wait for the agent, or stop it" : (p.placeholder ?? "Ask for a change…")}
           value={text}
           onChange={(e) => setText(e.target.value)}

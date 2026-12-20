@@ -6,7 +6,7 @@ import { ask, dialogKey, listen, type Asked } from "./ask";
 import { captionAt, captionStyle, clock, cropBox, cutAt, defaultExportDir, editedLength, exportLabel, kept, outTime, skipTo, waveform, withCut, withRestored, type VideoExport } from "./video";
 import { fit, inside, openArea, visible, zoomAt, zoomIn } from "./canvas";
 import { actionOf, lastUndoable } from "./history";
-import { readPick, sourceOf } from "./pick";
+import { describe as describeEl, fileLine, foldPath, nameParts, pickBody, pickStep, placePanel, readPick, sourceOf } from "./pick";
 import type { HistoryEntry } from "./api";
 import { accepted, allTags, kindLabel, parseTags, previewURL } from "./presets";
 import { batchOf, batchProgress, canRedo, canUndo, defaultOut, exportURL, formatValue, normal, renderURL, sameRecipe, undoKey, withAdjust, type Batch } from "./photos";
@@ -69,11 +69,89 @@ describe("canvas", () => {
 describe("pick", () => {
   const origin = "http://127.0.0.1:41000";
   it("reads only the preview's messages", () => {
-    const data = { brinePick: { kind: "select", el: { tag: "button" }, page: "/frames/home" } };
-    expect(readPick({ origin, data }, origin)?.kind).toBe("select");
+    const data = { vicentPick: { kind: "select", els: [{ tag: "button", label: "Button · Save" }], path: ["Page", "Button · Save"], kids: 0, page: "/frames/home", rect: { x: 1, y: 2, w: 3, h: 4 } } };
+    const m = readPick({ origin, data }, origin);
+    expect(m?.kind === "select" && m.rect).toEqual({ x: 1, y: 2, w: 3, h: 4 });
     expect(readPick({ origin: "http://evil", data }, origin)).toBeNull();
-    expect(readPick({ origin, data: { brinePick: { kind: "select", el: { tag: "<x>" } } } }, origin)).toBeNull();
-    expect(readPick({ origin, data: { brinePick: { kind: "move", el: { tag: "li" }, target: { tag: "li" }, where: "up" } } }, origin)).toBeNull();
+    expect(readPick({ origin, data: { brinePick: data.vicentPick } }, origin)).toBeNull();
+    expect(readPick({ origin, data: { vicentPick: { kind: "select", els: [{ tag: "<x>" }] } } }, origin)).toBeNull();
+    expect(readPick({ origin, data: { vicentPick: { kind: "select", els: [] } } }, origin)).toBeNull();
+    expect(readPick({ origin, data: { vicentPick: { kind: "select", els: Array(13).fill({ tag: "p" }) } } }, origin)).toBeNull();
+    expect(readPick({ origin, data: { vicentPick: { kind: "move", el: { tag: "li" }, target: { tag: "li" }, where: "up" } } }, origin)).toBeNull();
+    expect(readPick({ origin, data: { vicentPick: { kind: "rect", rect: { x: 0, y: 0, w: -1, h: 2 } } } }, origin)).toBeNull();
+    expect(readPick({ origin, data: { vicentPick: { kind: "exit" } } }, origin)).toEqual({ kind: "exit" });
+    // A path that is not words, a count that is not a number: dropped, not trusted.
+    const odd = readPick({ origin, data: { vicentPick: { kind: "select", els: [{ tag: "p" }], path: ["Page", 7, { a: 1 }], kids: "many" } } }, origin);
+    expect(odd?.kind === "select" && [odd.path, odd.kids, odd.rect]).toEqual([["Page"], 0, { x: 0, y: 0, w: 0, h: 0 }]);
+  });
+  it("names elements for a person", () => {
+    expect(describeEl({ tag: "button", label: "Button · Create task" })).toBe("Button · Create task");
+    expect(describeEl({ tag: "button", text: "Create task" })).toBe("button “Create task”"); // a page without the selector's names
+    expect(describeEl({ tag: "div" })).toBe("<div>");
+    expect(nameParts("Button · Create task")).toEqual({ kind: "Button", says: "Create task" });
+    expect(nameParts("Card")).toEqual({ kind: "Card", says: "" });
+    expect(fileLine("src/components/Button.tsx:12:5")).toBe("src/components/Button.tsx:12");
+  });
+  it("folds a long path and keeps the steps up right", () => {
+    expect(foldPath(["Page", "Card", "Button · Save"]).map((s) => [s.label, s.up])).toEqual([["Page", 2], ["Card", 1], ["Button · Save", 0]]);
+    const long = foldPath(["Page", "Group", "Main area", "List", "Card", "Button · Save"]);
+    expect(long.map((s) => [s.label, s.up])).toEqual([["…", 3], ["List", 2], ["Card", 1], ["Button · Save", 0]]);
+    expect(long[0].folded).toBe(true);
+  });
+  it("walks the hierarchy with the arrows, and with Alt where arrows move the caret", () => {
+    expect(pickStep("ArrowUp", false, false)).toBe("parent");
+    expect(pickStep("ArrowDown", false, false)).toBe("child");
+    expect(pickStep("ArrowLeft", false, false)).toBe("prev");
+    expect(pickStep("ArrowRight", false, false)).toBe("next");
+    expect(pickStep("ArrowUp", false, true)).toBeNull();
+    expect(pickStep("ArrowUp", true, true)).toBe("parent");
+    expect(pickStep("a", true, false)).toBeNull();
+  });
+  it("sends several elements as one pick", () => {
+    const rect = { x: 0, y: 0, w: 1, h: 1 };
+    const els = [{ tag: "a" }, { tag: "b" }, { tag: "i" }];
+    expect(pickBody({ kind: "select", els, path: [], kids: 0, page: "/", rect })).toEqual({ kind: "select", el: els[0], more: [els[1], els[2]], page: "/" });
+    expect(pickBody({ kind: "move", el: els[0], target: els[1], where: "after", page: "/", rect })).toEqual({ kind: "move", el: els[0], target: els[1], where: "after", page: "/" });
+  });
+  it("puts the panel next to the element, not over it", () => {
+    const area = { width: 1000, height: 800 };
+    const panel = { width: 420, height: 200 };
+    const over = (p: { x: number; y: number }, t: { x: number; y: number; width: number; height: number }) =>
+      p.x < t.x + t.width && p.x + panel.width > t.x && p.y < t.y + t.height && p.y + panel.height > t.y;
+    const frame = { x: 300, y: 50, width: 330, height: 700 };
+    // Beside its frame, level with it: nothing of the design is covered.
+    let t = { x: 320, y: 400, width: 100, height: 40 };
+    let p = placePanel(t, { width: 1200, height: 800 }, panel, frame);
+    expect(p).toMatchObject({ side: "right", x: 640, y: 400 });
+    expect(over(p, frame)).toBe(false);
+    // No room on the right: on the left.
+    p = placePanel(t, { width: 760, height: 800 }, { width: 280, height: 200 }, frame);
+    expect(p).toMatchObject({ side: "left", x: 10 });
+    // A wide frame, the element far from its sides: under the element.
+    const wide = { x: 20, y: 50, width: 960, height: 700 };
+    t = { x: 450, y: 100, width: 100, height: 40 };
+    p = placePanel(t, area, panel, wide);
+    expect(p).toMatchObject({ side: "below", x: 450, y: 150 });
+    expect(over(p, t)).toBe(false);
+    // Near the bottom: above it. Never off the canvas.
+    t = { x: 900, y: 700, width: 80, height: 40 };
+    p = placePanel(t, area, panel, wide);
+    expect(p).toMatchObject({ side: "above", y: 490 });
+    expect(p.x + panel.width).toBeLessThanOrEqual(area.width);
+    expect(over(p, t)).toBe(false);
+    // Out of sight (panned away), or nothing to stand by: at the bottom.
+    expect(placePanel({ x: -500, y: -500, width: 10, height: 10 }, area, panel, wide).side).toBe("bottom");
+    expect(placePanel(null, area, panel).side).toBe("bottom");
+  });
+  it("on a phone the panel is a sheet that moves out of the element's way", () => {
+    const area = { width: 374, height: 780 };
+    const panel = { width: 358, height: 230 };
+    expect(placePanel({ x: 40, y: 100, width: 200, height: 40 }, area, panel)).toEqual({ x: 8, y: 542, side: "bottom" });
+    // The element is where the sheet would be: the sheet goes to the top.
+    expect(placePanel({ x: 40, y: 600, width: 200, height: 40 }, area, panel)).toEqual({ x: 8, y: 8, side: "top" });
+    // Too tall to avoid: the side that covers less of it.
+    expect(placePanel({ x: 0, y: 100, width: 374, height: 600 }, area, panel).side).toBe("top");
+    expect(placePanel({ x: 0, y: 100, width: 374, height: 440 }, area, panel).side).toBe("bottom");
   });
   it("finds the source", () => {
     expect(sourceOf({ tag: "b", html: '<b data-vicent-src="src/a.tsx:1:2">' })).toBe("src/a.tsx:1:2");

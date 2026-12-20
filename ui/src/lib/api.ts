@@ -126,6 +126,8 @@ export const api = {
   removeFrame: (id: string, fid: string) => call<{ frames: Frame[] }>("DELETE", `/api/projects/${id}/frames/${fid}`),
   ask: (id: string, body: { text: string; frame?: string; pick?: unknown }) =>
     call<RunInfo>("POST", `/api/projects/${id}/ask`, body),
+  quick: (id: string, body: { frame: string; pick: unknown; op: unknown }) =>
+    call<{ how: "direct" | "agent"; title?: string }>("POST", `/api/projects/${id}/quick`, body),
   importFigma: (id: string, url: string, name: string) => call<RunInfo>("POST", `/api/projects/${id}/figma`, { url, name }),
   cancel: (id: string) => call<{ ok: boolean }>("POST", `/api/projects/${id}/cancel`),
   chat: (id: string) => call<{ messages: Message[]; run?: RunInfo }>("GET", `/api/projects/${id}/chat`),

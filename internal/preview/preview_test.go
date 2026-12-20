@@ -1,8 +1,6 @@
 package preview
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,11 +10,16 @@ import (
 	"testing"
 )
 
-// The copy of Brine's selector must stay as it is in Brine (brine/README.md).
-func TestPickIsBrines(t *testing.T) {
-	sum := sha256.Sum256(pickJS)
-	if got := hex.EncodeToString(sum[:]); got != "10c249a3df500041658692dc93bb0624f96c05157178af7e5abe631eac0779f4" {
-		t.Fatalf("pick.js differs from Brine's: %s", got)
+// The selector is Vicent's own, and speaks under Vicent's name.
+func TestPick(t *testing.T) {
+	js := string(pickJS)
+	for _, want := range []string{"vicentPick", "__vicentPick", `createElement("vicent-pick")`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("pick.js has no %s", want)
+		}
+	}
+	if strings.Contains(js, "brinePick") {
+		t.Error("pick.js still speaks as Brine's selector")
 	}
 }
 
@@ -140,7 +143,7 @@ func TestRefusals(t *testing.T) {
 		t.Errorf("service worker: %d", r.StatusCode)
 	}
 	r := do("GET", PickPath, nil)
-	if b, _ := io.ReadAll(r.Body); r.StatusCode != 200 || !strings.Contains(string(b), "brinePick") {
+	if b, _ := io.ReadAll(r.Body); r.StatusCode != 200 || !strings.Contains(string(b), "vicentPick") {
 		t.Errorf("pick.js: %d", r.StatusCode)
 	}
 	p.SetUpstream(0)

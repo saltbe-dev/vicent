@@ -49,6 +49,10 @@ body {
   outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
+/* A field inside a box that shows the focus for it. */
+.quiet:focus-visible {
+  outline: none;
+}
 
 @layer components {
   .card {
@@ -116,6 +120,97 @@ body {
   .btn-danger:hover:not(:disabled) {
     background: color-mix(in srgb, var(--danger) 85%, white);
     border-color: color-mix(in srgb, var(--danger) 85%, white);
+  }
+  /* A box around a field and its button: the box shows the focus. */
+  .field-box {
+    border-radius: 16px;
+    border: 1px solid var(--line);
+    background: #0c0c0c;
+  }
+  .field-box:focus-within {
+    border-color: var(--blue);
+    box-shadow: 0 0 0 1px var(--blue);
+  }
+  .btn-small {
+    height: 1.75rem;
+    padding: 0 0.6rem;
+    font-size: 12.5px;
+    gap: 0.35rem;
+  }
+  .btn-small.btn-icon {
+    width: 1.75rem;
+    padding: 0;
+  }
+  .btn-small svg {
+    width: 13px;
+    height: 13px;
+  }
+  /* A step in a path: quiet until pointed at. */
+  .crumb {
+    border-radius: 6px;
+    padding: 0.125rem 0.25rem;
+    color: var(--t2);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .crumb:hover,
+  .crumb:focus-visible {
+    color: var(--t1);
+    background: var(--panel-3);
+  }
+  /* One of two or three choices side by side. */
+  .seg {
+    border-radius: 999px;
+    padding: 0.2rem 0.65rem;
+    font-size: 12.5px;
+    color: var(--t2);
+    cursor: pointer;
+  }
+  .seg[aria-pressed="true"] {
+    background: var(--panel-3);
+    color: var(--t1);
+  }
+  /* A color to pick: the color itself, ringed so white and black both show. */
+  .swatch {
+    display: grid;
+    place-items: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .swatch span {
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 999px;
+    box-shadow:
+      inset 0 0 0 1px rgb(255 255 255 / 0.28),
+      0 0 0 1px rgb(0 0 0 / 0.6);
+    transition: transform 0.12s;
+  }
+  .swatch:hover:not(:disabled) span {
+    transform: scale(1.15);
+  }
+  .swatch:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .chip-x {
+    display: grid;
+    place-items: center;
+    width: 1.125rem;
+    height: 1.125rem;
+    border-radius: 999px;
+    color: var(--t2);
+    cursor: pointer;
+  }
+  .chip-x:hover {
+    color: var(--t1);
+    background: var(--panel-3);
+  }
+  .chip-x svg {
+    width: 11px;
+    height: 11px;
   }
   .btn-ghost {
     background: transparent;

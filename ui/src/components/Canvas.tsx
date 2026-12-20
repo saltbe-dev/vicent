@@ -18,6 +18,8 @@ interface Props {
   onFrameMenu: (id: string, action: "remove" | "reload" | "tab") => void;
   fitSignal: number;
   onZoom: (z: number) => void;
+  /** Told whenever what the canvas shows moved (a pan, a zoom, a new size). */
+  onView?: () => void;
   zoomSignal: { factor: number; n: number };
 }
 
@@ -27,7 +29,7 @@ type Drag =
 
 /**
  * The canvas: every frame an iframe at its real size, scaled with the view.
- * Inside a frame the page sees its own size, so its layout and Brine's
+ * Inside a frame the page sees its own size, so its layout and Vicent's
  * selector work as on a real device.
  */
 export function Canvas(p: Props) {
@@ -92,6 +94,11 @@ export function Canvas(p: Props) {
   useEffect(() => {
     onZoom.current(view.zoom);
   }, [view.zoom]);
+  const onView = useRef(p.onView);
+  onView.current = p.onView;
+  useLayoutEffect(() => {
+    onView.current?.();
+  }, [view, size, moving]);
 
   // Wheel: pinch or Ctrl/⌘ zooms at the pointer, otherwise it pans.
   useEffect(() => {

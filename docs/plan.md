@@ -454,6 +454,16 @@ Taken by the owner on 2026-12-18:
    Switzerland); elsewhere it is recommended, and a free key is accepted with a warning.
 5. **Second generator:** fal.ai.
 
+Taken while building, for the owner to confirm:
+
+6. **Select is Vicent's own (2026-12-20, UX round).** `internal/preview/pick.js` began as
+   Brine's file, unchanged. The owner asked for a Select that names things as a person
+   would, walks the hierarchy, picks several elements and shows a move by making room,
+   and that could not be done without changing it: it is now Vicent's file (it speaks as
+   `vicentPick`), and the two are no longer kept in step. When the shared `pkg/preview` of
+   decision 3 exists, this version is the one to put there, so Brine gains the same
+   Select.
+
 ## Sources (checked 2026-12-18)
 
 - Gemini: https://aistudio.google.com/docs/pricing · https://aistudio.google.com/docs/models/gemini-4-neon ·
