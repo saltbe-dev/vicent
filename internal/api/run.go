@@ -66,7 +66,7 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 
 // start runs the agent on a request in the background, one at a time per
 // project, and answers with the run.
-func (s *Server) start(w http.ResponseWriter, p state.Project, prompt, title, shown string, figma bool) {
+func (s *Server) start(w http.ResponseWriter, p state.Project, prompt, title, shown string, figma bool, extra ...map[string]any) {
 	if err := gitOK(p); err != nil {
 		s.fail(w, err)
 		return
@@ -94,6 +94,14 @@ func (s *Server) start(w http.ResponseWriter, p state.Project, prompt, title, sh
 	s.Hub.Publish(events.Event{Type: "message", Project: p.ID, Data: user})
 	s.Hub.Publish(events.Event{Type: "run", Project: p.ID, Data: map[string]any{"state": "running", "run": rn.view()}})
 	go s.execute(ctx, l, p, rn, prompt, figma)
+	if len(extra) > 0 {
+		out := map[string]any{"run": rn.view()}
+		for k, v := range extra[0] {
+			out[k] = v
+		}
+		writeJSON(w, http.StatusAccepted, out)
+		return
+	}
 	writeJSON(w, http.StatusAccepted, rn.view())
 }
 
@@ -187,28 +195,17 @@ func buildRequest(p state.Project, in askInput) (string, string, error) {
 	if pk.Kind == "select" && text == "" {
 		return "", "", errors.New("say what should change")
 	}
-	title := text
+	title := pk.El.Name() + ": " + text
 	if pk.Kind == "move" {
-		title = "Move " + label(pk.El) + " " + pk.Where + " " + label(*pk.Target)
+		title = "Move " + pk.El.Name() + " " + pk.Where + " " + pk.Target.Name()
 		if text != "" {
 			title += ": " + text
 		}
-	} else {
-		title = label(pk.El) + ": " + text
+	} else if n := len(pk.More); n > 0 {
+		title = fmt.Sprintf("%d elements: %s", n+1, text)
 	}
 	title += " (" + f.Name + ")"
 	return agent.PickPrompt(pk, agent.FrameInfo{ID: f.ID, Name: f.Name, Width: f.Width, Height: f.Height}, text), title, nil
-}
-
-func label(e agent.Element) string {
-	if e.Text != "" {
-		t := []rune(e.Text)
-		if len(t) > 24 {
-			t = append(t[:23], '…')
-		}
-		return e.Tag + " “" + string(t) + "”"
-	}
-	return e.Tag
 }
 
 func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run, prompt string, figma bool) {

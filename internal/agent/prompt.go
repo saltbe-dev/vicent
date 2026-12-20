@@ -22,10 +22,14 @@ Rules:
 - Never touch .git, node_modules or files outside the project.
 - When done, say in one or two short sentences what you changed. Vicent saves each request as its own undoable change.`
 
-// Element is an element as Brine's selector describes it (pick.js). It
+// Element is an element as Vicent's selector describes it (pick.js). It
 // comes from the page, which the agent writes: untrusted.
 type Element struct {
-	Tag       string            `json:"tag"`
+	Tag string `json:"tag"`
+	// Label is what a person would call it: "Button · Create task".
+	Label string `json:"label,omitempty"`
+	// Words are its own words, whole, when it holds nothing else.
+	Words     string            `json:"words,omitempty"`
 	ID        string            `json:"id,omitempty"`
 	Classes   []string          `json:"classes,omitempty"`
 	Text      string            `json:"text,omitempty"`
@@ -47,13 +51,18 @@ type Component struct {
 	File      string `json:"file,omitempty"`
 }
 
+// MaxPicked is how many elements one selection may hold.
+const MaxPicked = 12
+
 // Pick is a selection or a move in a frame.
 type Pick struct {
-	Kind   string   `json:"kind"` // "select" or "move"
-	El     Element  `json:"el"`
-	Target *Element `json:"target,omitempty"`
-	Where  string   `json:"where,omitempty"` // before, after, inside
-	Page   string   `json:"page"`
+	Kind string  `json:"kind"` // "select" or "move"
+	El   Element `json:"el"`
+	// More are the other elements of a selection of several.
+	More   []Element `json:"more,omitempty"`
+	Target *Element  `json:"target,omitempty"`
+	Where  string    `json:"where,omitempty"` // before, after, inside
+	Page   string    `json:"page"`
 }
 
 // FrameInfo is the frame a pick came from.
@@ -81,7 +90,7 @@ func clean(s string, max int) string {
 }
 
 // Clean checks and trims a pick from the page. It fails when the pick is
-// not one Brine's selector could have sent.
+// not one Vicent's selector could have sent.
 func (p *Pick) Clean() error {
 	if p.Kind != "select" && p.Kind != "move" {
 		return fmt.Errorf("unknown pick %q", p.Kind)
@@ -99,8 +108,17 @@ func (p *Pick) Clean() error {
 		if p.Where != "before" && p.Where != "after" && p.Where != "inside" {
 			return fmt.Errorf("unknown place %q", p.Where)
 		}
+		p.More = nil
 	} else {
 		p.Target, p.Where = nil, ""
+		if len(p.More) > MaxPicked-1 {
+			return fmt.Errorf("too many elements (at most %d)", MaxPicked)
+		}
+		for i := range p.More {
+			if err := p.More[i].clean(); err != nil {
+				return err
+			}
+		}
 	}
 	p.Page = clean(p.Page, 300)
 	if !strings.HasPrefix(p.Page, "/") || strings.HasPrefix(p.Page, "//") {
@@ -114,6 +132,8 @@ func (e *Element) clean() error {
 		return fmt.Errorf("not an element")
 	}
 	e.ID = clean(e.ID, 100)
+	e.Label = clean(e.Label, 60)
+	e.Words = clean(e.Words, 300)
 	var cl []string
 	for i, c := range e.Classes {
 		if i >= 6 {
@@ -173,8 +193,27 @@ func (e *Element) Source() string {
 	return v
 }
 
+// Name is what a person would call the element: the selector's name for
+// it, else its tag and some of its words.
+func (e *Element) Name() string {
+	if e.Label != "" {
+		return e.Label
+	}
+	if e.Text != "" {
+		t := []rune(e.Text)
+		if len(t) > 24 {
+			t = append(t[:23], '…')
+		}
+		return e.Tag + " “" + string(t) + "”"
+	}
+	return e.Tag
+}
+
 func (e *Element) lines() []string {
 	var l []string
+	if e.Label != "" {
+		l = append(l, "- shown to the person as: "+e.Label)
+	}
 	if src := e.Source(); src != "" {
 		l = append(l, "- source: "+src)
 	}
@@ -216,7 +255,14 @@ func PickPrompt(p Pick, f FrameInfo, note string) string {
 	note = strings.TrimSpace(note)
 	where := fmt.Sprintf("frame %q (%s, %d×%d, page %s)", f.Name, f.ID, f.Width, f.Height, p.Page)
 	var l []string
-	if p.Kind == "select" {
+	if p.Kind == "select" && len(p.More) > 0 {
+		l = append(l, fmt.Sprintf("In %s I selected these %d elements:", where, len(p.More)+1))
+		for i, e := range append([]Element{p.El}, p.More...) {
+			l = append(l, "", fmt.Sprintf("Element %d:", i+1))
+			l = append(l, e.lines()...)
+		}
+		l = append(l, "", "Change, for all of them: "+note)
+	} else if p.Kind == "select" {
 		l = append(l, "In "+where+" I selected this element:")
 		l = append(l, p.El.lines()...)
 		l = append(l, "", "Change: "+note)
