@@ -53,6 +53,33 @@ type Written struct {
 // WriteNew writes data to a new file in dir: name, else "name (2)" and so
 // on. It never replaces a file, even one made at the same moment.
 func WriteNew(dir, name string, data []byte) (Written, error) {
+	p, f, err := createNew(dir, name)
+	if err != nil {
+		return Written{}, err
+	}
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(p) // ours, half written
+		return Written{}, err
+	}
+	sum := sha256.Sum256(data)
+	return Written{Path: p, SHA256: hex.EncodeToString(sum[:])}, nil
+}
+
+// ReserveNew makes a new, empty file in dir, named as WriteNew names them,
+// for something written later (a video's export): its name is taken now.
+func ReserveNew(dir, name string) (string, error) {
+	p, f, err := createNew(dir, name)
+	if err != nil {
+		return "", err
+	}
+	return p, f.Close()
+}
+
+func createNew(dir, name string) (string, *os.File, error) {
 	ext := filepath.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
 	for i := 1; i <= 1000; i++ {
@@ -66,20 +93,26 @@ func WriteNew(dir, name string, data []byte) (Written, error) {
 			continue
 		}
 		if err != nil {
-			return Written{}, err
+			return "", nil, err
 		}
-		_, err = f.Write(data)
-		if cerr := f.Close(); err == nil {
-			err = cerr
-		}
-		if err != nil {
-			os.Remove(p) // ours, half written
-			return Written{}, err
-		}
-		sum := sha256.Sum256(data)
-		return Written{Path: p, SHA256: hex.EncodeToString(sum[:])}, nil
+		return p, f, nil
 	}
-	return Written{}, fmt.Errorf("%s: too many files with this name", name)
+	return "", nil, fmt.Errorf("%s: too many files with this name", name)
+}
+
+// Hashed is the file at p as Vicent wrote it, to know later whether it
+// changed.
+func Hashed(p string) (Written, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return Written{}, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return Written{}, err
+	}
+	return Written{Path: p, SHA256: hex.EncodeToString(h.Sum(nil))}, nil
 }
 
 // Unchanged is whether a file is still what Vicent wrote.

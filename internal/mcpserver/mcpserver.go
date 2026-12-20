@@ -24,6 +24,8 @@ var Version = "0.1.0-dev"
 // Server answers one client.
 type Server struct {
 	Project string
+	// Video, instead of a project, gives the video tools for that video.
+	Video string
 	// Socket is the daemon's control socket.
 	Socket string
 	client *http.Client
@@ -92,15 +94,22 @@ func (s *Server) handle(req rpcReq) (any, *rpcErr) {
 		if v == "" {
 			v = "2025-06-18"
 		}
+		instructions := "Vicent's design tools: the frames of this project on Vicent's canvas."
+		if s.Video != "" {
+			instructions = "Vicent's video tools: one video's edit (cuts, captions, look, frame) over the original, which is never changed."
+		}
 		return map[string]any{
 			"protocolVersion": v,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "vicent", "version": Version},
-			"instructions":    "Vicent's design tools: the frames of this project on Vicent's canvas.",
+			"instructions":    instructions,
 		}, nil
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
+		if s.Video != "" {
+			return map[string]any{"tools": videoTools}, nil
+		}
 		return map[string]any{"tools": tools}, nil
 	case "tools/call":
 		var p struct {
@@ -109,6 +118,13 @@ func (s *Server) handle(req rpcReq) (any, *rpcErr) {
 		}
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			return nil, &rpcErr{-32602, "bad params"}
+		}
+		if s.Video != "" {
+			content, err := s.videoCall(p.Name, p.Arguments)
+			if err != nil {
+				return map[string]any{"content": []any{map[string]any{"type": "text", "text": err.Error()}}, "isError": true}, nil
+			}
+			return map[string]any{"content": content}, nil
 		}
 		if p.Name == "screenshot_frames" {
 			content, err := s.screenshots(p.Arguments)

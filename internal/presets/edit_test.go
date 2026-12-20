@@ -175,3 +175,53 @@ func TestWriteNew(t *testing.T) {
 		t.Error(OutputName("IMG 01.tiff"), OutputName("../.."), OutputName(`a:b?.png`))
 	}
 }
+
+func TestCube(t *testing.T) {
+	l, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Nothing: the identity.
+	id, err := l.Cube(Recipe{Amount: 100}, 17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, v := range id.Data {
+		want := float32((i/3)%17) / 16
+		switch i % 3 {
+		case 1:
+			want = float32((i/3/17)%17) / 16
+		case 2:
+			want = float32(i/3/17/17) / 16
+		}
+		if math.Abs(float64(v-want)) > 0.003 {
+			t.Fatalf("identity at %d: %v, want %v", i, v, want)
+		}
+	}
+	// A preset at half strength, plus exposure: the LUT does on a picture
+	// what developing it does (but the spatial adjustments, left out).
+	added, _ := l.Import("blue.cube", coolCube())
+	r := Recipe{Preset: added[0].ID, Amount: 50, Adjust: Adjust{Exposure: 0.4, Saturation: -20, Vignette: -60, Grain: 50}}
+	lut, err := l.Cube(r, CubeSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := photo.Fit(photo.Sample(), 160)
+	color := r
+	color.Adjust.Vignette, color.Adjust.Grain = 0, 0
+	want, _ := l.Develop(img, "", color)
+	got := lut.Apply(img)
+	worst := 0
+	for i := range got.Pix {
+		d := int(got.Pix[i]) - int(want.Pix[i])
+		worst = max(worst, d, -d)
+	}
+	if worst > 6 {
+		t.Errorf("the LUT is off by up to %d", worst)
+	}
+	// It reads back as a .cube.
+	back, err := photo.ParseCube(lut.Cube())
+	if err != nil || back.Size != CubeSize || math.Abs(float64(back.Data[100]-lut.Data[100])) > 1e-5 {
+		t.Errorf("round trip: %v", err)
+	}
+}

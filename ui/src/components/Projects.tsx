@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Aperture, FolderLock, Images, FolderOpen, LayoutGrid, Plus, Search, Trash2 } from "lucide-react";
+import { Aperture, Clapperboard, FolderLock, Images, FolderOpen, LayoutGrid, Plus, Search, Trash2 } from "lucide-react";
 import { api, type ProjectInfo } from "../lib/api";
 import { go } from "../App";
 import { Photos } from "./Photos";
 import { Presets } from "./Presets";
+import { Videos } from "./Video";
 
-type Section = "projects" | "presets" | "photos" | "folders";
+type Section = "projects" | "presets" | "photos" | "videos" | "folders";
 
 /** The projects, the photo presets, the allowed folders, and making a project. */
 export function Projects() {
@@ -70,13 +71,16 @@ export function Projects() {
         <button type="button" className="nav-item" aria-current={section === "photos"} onClick={() => setSection("photos")}>
           <Images /> Photos
         </button>
+        <button type="button" className="nav-item" aria-current={section === "videos"} onClick={() => setSection("videos")}>
+          <Clapperboard /> Videos
+        </button>
         <button type="button" className="nav-item" aria-current={section === "folders"} onClick={() => setSection("folders")}>
           <FolderLock /> Allowed folders
         </button>
       </aside>
 
       <main className="min-h-0 flex-1 overflow-y-auto">
-        <div className={`mx-auto ${section === "photos" ? "max-w-6xl" : "max-w-5xl"} px-4 py-6 sm:px-8 sm:py-10`}>
+        <div className={`mx-auto ${section === "videos" ? "max-w-7xl" : section === "photos" ? "max-w-6xl" : "max-w-5xl"} px-4 py-6 sm:px-8 sm:py-10`}>
           {error && (
             <p className="card mb-6 border-[var(--danger)]/40 px-4 py-3 text-[13px] text-[var(--danger)]" role="alert">
               {error}
@@ -148,6 +152,8 @@ export function Projects() {
             <Presets />
           ) : section === "photos" ? (
             <Photos />
+          ) : section === "videos" ? (
+            <Videos />
           ) : (
             <Folders folders={folders} busy={busy} act={act} />
           )}

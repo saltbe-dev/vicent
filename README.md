@@ -83,6 +83,19 @@ the edit of one photo, or a preset) from the photos you ticked or from an allowe
 into an allowed folder: it never writes over a file (a name that exists gets "(2)"), and
 **Take back** removes the files a batch wrote, keeping any changed since.
 
+**Videos** edits video. Add one from an allowed folder: Vicent keeps where it is (no copy)
+and makes a light proxy to edit on (540p, a keyframe every half second). Cuts, captions, a
+look and a frame are a list of decisions over your video, shown at once with no render:
+playback skips the cuts by seeking, the look (a preset at a strength plus color sliders,
+baked into a 3D LUT) is drawn in WebGL, and captions are a layer in the export's own font
+and proportions. Drag on the timeline to select, then Cut (Delete) or Caption; **Cuts**
+finds silences in the sound and cuts them in one step; **Frame** crops to 9:16, 1:1, 4:5
+or 16:9. Every change is a step to undo (Ctrl/⌘+Z). **Ask** has your Claude Code edit with
+Vicent's video tools only (it sees frames, finds silences, cuts, captions, grades,
+reframes). **Export** renders from your original at full quality into a new MP4 in an
+allowed folder (never over a file; **Take back** removes it). Videos need ffmpeg (on a Mac,
+`brew install ffmpeg`); `VICENT_FFMPEG` points at one elsewhere.
+
 ## Develop
 
 ```sh
@@ -98,6 +111,8 @@ that renders frames to images (`VICENT_BROWSER_NO_SANDBOX=1` only in containers 
 cannot give it a sandbox). Without a browser, the screenshot test is skipped.
 `VICENT_SOFFICE` (LibreOffice's `soffice`) turns on a test that draws an exported deck and
 compares it with the page.
+`VICENT_FFMPEG` (ffmpeg, with ffprobe next to it) turns on the video tests, which make
+their own clips.
 
 ## Layout
 
@@ -108,12 +123,14 @@ internal/project        vicent.json (frames), the app template, the Vite plugin 
 internal/devserver      each project's dev server: install, start on a free port, stop
 internal/preview        each project's preview origin; injects Brine's Select (brine/pick.js)
 internal/agent          one headless Claude Code run per request, with the Vicent MCP
-internal/mcpserver      the Vicent MCP server (frame tools, screenshots), talking to the daemon
+internal/mcpserver      the Vicent MCP server (frame tools, screenshots; video tools), talking to the daemon
 internal/shot           renders frames in a headless browser at their sizes: PNG, PDF, slide text
 internal/pptx           writes PowerPoint decks (Office Open XML) from rendered frames
 internal/photo          the photo pipeline: decode, Lightroom develop settings, LUTs, .xmp/.atn readers
 internal/presets        the preset library: import, measured tags, previews, search, AI prompts;
                         photo edits (recipes, history, versions) and batch files
+internal/video          the video track: ffmpeg's fixed operations (probe, proxy, filmstrip,
+                        sound levels, export), the edit list, silences, captions
 internal/gitx           a commit per change, undo by revert, the .git guard
 internal/tokens         tokens.json: list and change design tokens, keeping the file's order
 internal/folders        the allowed-folders rule
@@ -135,6 +152,9 @@ docs/                   the plan
   and checked again by the core.
 - Asking the AI about presets or a photo runs your `claude` CLI in a folder holding only
   the pictures it needs, with the Read tool alone and no MCP server.
+- ffmpeg runs only Vicent's fixed operations, never free arguments, on files checked
+  against the allowed folders; its outputs are new files (a video is never written over).
+  A video's agent run has no file tools at all: only that video's tools.
 - A Figma import loads your own Claude Code MCP servers (that is where Figma's is), and
   allows only Figma's reading tools (design context, variables, screenshot, metadata).
 - The agent's screenshots render only frames on the canvas, from the project's own preview:

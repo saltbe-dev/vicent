@@ -32,6 +32,7 @@ import (
 	"github.com/saltbe-dev/vicent/internal/paths"
 	"github.com/saltbe-dev/vicent/internal/shot"
 	"github.com/saltbe-dev/vicent/internal/state"
+	"github.com/saltbe-dev/vicent/internal/video"
 )
 
 var version = "0.1.0-dev"
@@ -46,6 +47,7 @@ Usage:
   vicent project new NAME DIR           new design project from Vicent's template
   vicent project add DIR                open an existing web project in Vicent
   vicent mcp stdio --project ID         the Vicent MCP server (started by the agent)
+  vicent mcp stdio --video ID           the same, with the video tools for a video
   vicent version
 `
 
@@ -130,6 +132,13 @@ func up(args []string) error {
 	srv := api.New(st, events.New(), runner, key, log)
 	srv.Shooter = &shot.Shooter{TempDir: filepath.Join(dir, "tmp"), NoSandbox: os.Getenv("VICENT_BROWSER_NO_SANDBOX") == "1"}
 	if srv.Images, err = api.OpenImages(paths.Presets(dir), paths.Photos(dir), filepath.Join(dir, "tmp")); err != nil {
+		return err
+	}
+	ff, ferr := video.Find()
+	if ferr != nil {
+		log.Info("no ffmpeg: videos cannot be added", "hint", ferr.Error())
+	}
+	if err := srv.OpenVideos(filepath.Join(dir, "videos"), ff); err != nil {
 		return err
 	}
 
@@ -318,14 +327,15 @@ func projectCmd(args []string) error {
 
 func mcpCmd(args []string) error {
 	if len(args) == 0 || args[0] != "stdio" {
-		return errors.New("usage: vicent mcp stdio --project ID")
+		return errors.New("usage: vicent mcp stdio --project ID | --video ID")
 	}
 	fs := flag.NewFlagSet("mcp", flag.ExitOnError)
 	project := fs.String("project", "", "project id")
+	vid := fs.String("video", "", "video id")
 	_ = fs.Parse(args[1:])
-	if *project == "" {
-		return errors.New("--project is required")
+	if (*project == "") == (*vid == "") {
+		return errors.New("give --project or --video")
 	}
-	s := &mcpserver.Server{Project: *project, Socket: paths.Socket(paths.DataDir())}
+	s := &mcpserver.Server{Project: *project, Video: *vid, Socket: paths.Socket(paths.DataDir())}
 	return s.Serve(os.Stdin, os.Stdout)
 }

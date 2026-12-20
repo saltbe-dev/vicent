@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { ask, dialogKey, listen, type Asked } from "./ask";
+import { captionAt, captionStyle, clock, cropBox, cutAt, defaultExportDir, editedLength, exportLabel, kept, outTime, skipTo, waveform, withCut, withRestored, type VideoExport } from "./video";
 import { fit, inside, openArea, visible, zoomAt, zoomIn } from "./canvas";
 import { actionOf, lastUndoable } from "./history";
 import { readPick, sourceOf } from "./pick";
@@ -236,5 +237,79 @@ describe("dialogs", () => {
         .some((l) => native.test(l) && !/^\s*(\/\/|\*)/.test(l)),
     );
     expect(found).toEqual([]);
+  });
+});
+
+describe("video", () => {
+  const cuts = [
+    { start: 1, end: 3 },
+    { start: 5, end: 6 },
+  ];
+  it("reads times as the timeline does", () => {
+    expect(clock(0)).toBe("0:00.0");
+    expect(clock(65.34)).toBe("1:05.3");
+    expect(clock(3725)).toBe("1:02:05.0");
+  });
+  it("skips cuts while playing, and maps times to the edit", () => {
+    expect(skipTo(cuts, 0.5)).toBeNull();
+    expect(skipTo(cuts, 1)).toBe(3);
+    expect(skipTo(cuts, 0.99)).toBe(3); // a frame early is in it
+    expect(skipTo(cuts, 2.995)).toBeNull(); // at its end, it plays
+    expect(skipTo(cuts, 5.5)).toBe(6);
+    expect(outTime(cuts, 4)).toBe(2);
+    expect(outTime(cuts, 2)).toBe(1);
+    expect(outTime(cuts, 7)).toBe(4);
+    expect(editedLength(cuts, 10)).toBe(7);
+    expect(kept(cuts, 10)).toEqual([
+      { start: 0, end: 1 },
+      { start: 3, end: 5 },
+      { start: 6, end: 10 },
+    ]);
+    expect(cutAt(cuts, 5.2)).toEqual({ start: 5, end: 6 });
+  });
+  it("cuts and restores", () => {
+    const e = { cuts, captions: [], look: { amount: 100, adjust: {} }, frame: { x: 0.5, y: 0.5 } };
+    expect(withCut(e, { start: 8, end: 7 }).cuts.at(-1)).toEqual({ start: 7, end: 8 });
+    expect(withRestored(e, { start: 2, end: 5.5 }).cuts).toEqual([
+      { start: 1, end: 2 },
+      { start: 5.5, end: 6 },
+    ]);
+  });
+  it("shows the caption on screen, not over a cut", () => {
+    const e = {
+      cuts,
+      captions: [
+        { id: "a", start: 0, end: 4, text: "one" },
+        { id: "b", start: 3.5, end: 8, text: "two" },
+      ],
+      look: { amount: 100, adjust: {} },
+      frame: { x: 0.5, y: 0.5 },
+    };
+    expect(captionAt(e, 0.5)?.text).toBe("one");
+    expect(captionAt(e, 2)).toBeNull();
+    expect(captionAt(e, 3.7)?.text).toBe("two");
+    expect(captionAt(e, 9)).toBeNull();
+  });
+  it("crops as the export does", () => {
+    const b = cropBox(1920, 1080, { aspect: "9:16", x: 0.5, y: 0.5 });
+    expect(b.w).toBeCloseTo(0.3164, 3);
+    expect(b.x).toBeCloseTo(0.3418, 3);
+    expect(cropBox(1920, 1080, { aspect: "9:16", x: 0, y: 0.5 }).x).toBe(0);
+    expect(cropBox(1920, 1080, { aspect: "", x: 0.2, y: 0.5 })).toEqual({ x: 0, y: 0, w: 1, h: 1 });
+    expect(cropBox(1080, 1920, { aspect: "16:9", x: 0.5, y: 1 }).y).toBeCloseTo(1 - 0.3164, 3);
+  });
+  it("sizes captions as the export draws them", () => {
+    const s = captionStyle(1920, 1080);
+    expect(s.fontSize).toBeCloseTo(56.16, 2);
+    expect(s.bottom).toBeCloseTo(86.4, 1);
+  });
+  it("draws the sound", () => {
+    const loud = Math.round(((-6 + 96) / 96) * 255);
+    const w = waveform(new Uint8Array([0, 0, loud, 0]), 2);
+    expect(w[0]).toBe(0);
+    expect(w[1]).toBeGreaterThan(0.85);
+    expect(defaultExportDir("/Users/a/Movies/x.mov")).toBe("/Users/a/Movies/Vicent");
+    expect(exportLabel({ running: true, progress: 0.42 } as VideoExport)).toBe("42%");
+    expect(exportLabel({ running: false, progress: 1, undone: "x", kept: true } as VideoExport)).toBe("Kept: changed since");
   });
 });

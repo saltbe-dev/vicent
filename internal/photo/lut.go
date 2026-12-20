@@ -192,3 +192,23 @@ func (l *LUT) at3(r, g, b float32) (float32, float32, float32) {
 	}
 	return out[0], out[1], out[2]
 }
+
+// Cube writes the LUT as a .cube file.
+func (l *LUT) Cube() []byte {
+	var b strings.Builder
+	if l.Title != "" {
+		fmt.Fprintf(&b, "TITLE %q\n", strings.ReplaceAll(l.Title, `"`, ""))
+	}
+	if l.Is3D {
+		fmt.Fprintf(&b, "LUT_3D_SIZE %d\n", l.Size)
+	} else {
+		fmt.Fprintf(&b, "LUT_1D_SIZE %d\n", l.Size)
+	}
+	if l.Min != [3]float32{} || l.Max != [3]float32{1, 1, 1} {
+		fmt.Fprintf(&b, "DOMAIN_MIN %g %g %g\nDOMAIN_MAX %g %g %g\n", l.Min[0], l.Min[1], l.Min[2], l.Max[0], l.Max[1], l.Max[2])
+	}
+	for i := 0; i+2 < len(l.Data); i += 3 {
+		fmt.Fprintf(&b, "%.6f %.6f %.6f\n", l.Data[i], l.Data[i+1], l.Data[i+2])
+	}
+	return []byte(b.String())
+}

@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowUp, Square, Wrench } from "lucide-react";
 import type { Message, RunInfo } from "../lib/api";
 
 /** The conversation with the agent about this project. */
-export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: string) => Promise<void>; onStop: () => void }) {
+export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: string) => Promise<void>; onStop: () => void; intro?: ReactNode; placeholder?: string }) {
   const [text, setText] = useState("");
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -18,7 +18,8 @@ export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: str
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-        {p.messages.length === 0 && (
+        {p.messages.length === 0 && p.intro}
+        {p.messages.length === 0 && !p.intro && (
           <div className="space-y-2 text-[13px] text-[var(--t2)]">
             <p>Ask for anything: “make a to-do app with 5 screens”, “dark mode everywhere”.</p>
             <p>Or turn on Select, point at an element in a frame and say what to change. Drag an element to move it.</p>
@@ -45,7 +46,7 @@ export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: str
           rows={2}
           aria-label="Message to the agent"
           className="min-h-0 flex-1 resize-none bg-transparent px-2 py-1 text-[13px] outline-none placeholder:text-[var(--t3)]"
-          placeholder={p.run ? "Wait for the agent, or stop it" : "Ask for a change…"}
+          placeholder={p.run ? "Wait for the agent, or stop it" : (p.placeholder ?? "Ask for a change…")}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {

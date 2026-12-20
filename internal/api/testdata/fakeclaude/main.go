@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"os"
@@ -100,6 +101,31 @@ func main() {
 		}
 		tool("mcp__vicent__screenshot_frames", args)
 		emit(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": "SEEN " + out}}}})
+	}
+	if strings.Contains(prompt, "TIGHTEN") {
+		say := func(t string) {
+			emit(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": t}}}})
+		}
+		args := strings.Join(os.Args, " ")
+		say(fmt.Sprintf("ARGS video-only=%v no-read=%v", strings.Contains(args, "--allowedTools=mcp__vicent") && !strings.Contains(args, "acceptEdits"), strings.Contains(args, "--disallowedTools=Bash,Read,")))
+		for _, c := range []struct {
+			name string
+			args map[string]any
+		}{
+			{"video_info", nil},
+			{"find_silences", map[string]any{"threshold_db": -40.0}},
+			{"cut_silences", map[string]any{"threshold_db": -40.0}},
+			{"add_captions", map[string]any{"captions": []any{map[string]any{"start": 0.5, "end": 1.5, "text": "Hello"}}}},
+			{"reframe", map[string]any{"aspect": "9:16", "x": 0.4}},
+			{"see_frames", map[string]any{"times": []any{1.0}}},
+		} {
+			out, err := mcpCall(mcpConfig, c.name, c.args)
+			if err != nil {
+				out = "ERROR " + err.Error()
+			}
+			tool("mcp__vicent__"+c.name, c.args)
+			say(strings.ToUpper(c.name) + " " + out)
+		}
 	}
 	if strings.Contains(prompt, "PRESETS") {
 		out, err := mcpCall(mcpConfig, "list_presets", map[string]any{"query": "quente, retrato"})
@@ -235,6 +261,15 @@ func mcpCall(config, name string, args map[string]any) (string, error) {
 			parts = append(parts, c.Text)
 		case "image":
 			b, _ := base64.StdEncoding.DecodeString(c.Data)
+			if c.MimeType == "image/jpeg" {
+				img, err := jpeg.Decode(bytes.NewReader(b))
+				if err != nil {
+					parts = append(parts, "[bad image]")
+					continue
+				}
+				parts = append(parts, fmt.Sprintf("[jpeg %dx%d]", img.Bounds().Dx(), img.Bounds().Dy()))
+				continue
+			}
 			img, err := png.Decode(bytes.NewReader(b))
 			if err != nil || c.MimeType != "image/png" {
 				parts = append(parts, "[bad image]")

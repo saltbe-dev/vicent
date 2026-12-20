@@ -38,6 +38,8 @@ type Server struct {
 	Shooter *shot.Shooter
 	// Images is the preset library and its photos (nil: not available).
 	Images *Images
+	// Videos is the video track (nil: not available).
+	Videos *Videos
 	Log    *slog.Logger
 	// Key signs the UI in: the sign-in link carries it, the cookie is
 	// derived from it.
@@ -95,6 +97,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/events", s.events)
 	mux.HandleFunc("GET /api/presets", s.presets)
 	s.imageRoutes(mux)
+	s.videoRoutes(mux)
 }
 
 // Control is the control socket's handler: no sign-in (the socket is the

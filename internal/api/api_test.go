@@ -30,6 +30,7 @@ import (
 	"github.com/saltbe-dev/vicent/internal/shot"
 	"github.com/saltbe-dev/vicent/internal/state"
 	"github.com/saltbe-dev/vicent/internal/tokens"
+	"github.com/saltbe-dev/vicent/internal/video"
 )
 
 type env struct {
@@ -83,6 +84,10 @@ func newEnv(t *testing.T) *env {
 	srv.Port = 7633
 	srv.Shooter = &shot.Shooter{TempDir: filepath.Join(data, "tmp"), NoSandbox: os.Getenv("VICENT_BROWSER_NO_SANDBOX") == "1"}
 	if srv.Images, err = api.OpenImages(paths.Presets(data), paths.Photos(data), filepath.Join(data, "tmp")); err != nil {
+		t.Fatal(err)
+	}
+	ff, _ := video.Find() // nil without ffmpeg: the video tests skip
+	if err := srv.OpenVideos(filepath.Join(data, "videos"), ff); err != nil {
 		t.Fatal(err)
 	}
 	ln, err := net.Listen("unix", paths.Socket(data))

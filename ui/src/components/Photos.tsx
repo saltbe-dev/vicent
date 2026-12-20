@@ -477,7 +477,7 @@ function Editor(p: { photo: Photo; photos: Photo[]; presets: Preset[]; onBack: (
   );
 }
 
-function Range(p: { s: Slider; value: number; shown: string; reset: number; onInput: (v: number) => void; onCommit: (v?: number) => void }) {
+export function Range(p: { s: Slider; value: number; shown: string; reset: number; onInput: (v: number) => void; onCommit: (v?: number) => void }) {
   const moved = useRef(false);
   const end = () => {
     if (moved.current) {
@@ -515,7 +515,7 @@ function Range(p: { s: Slider; value: number; shown: string; reset: number; onIn
   );
 }
 
-function PresetPicker(p: { photo: string; presets: Preset[]; value?: string; onPick: (id?: string) => void }) {
+export function PresetPicker(p: { photo: string; presets: Preset[]; value?: string; onPick: (id?: string) => void }) {
   const [q, setQ] = useState("");
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase();
@@ -562,7 +562,7 @@ function PresetPicker(p: { photo: string; presets: Preset[]; value?: string; onP
   );
 }
 
-function HistoryList(p: { view: EditView | null; onGoto: (pos: number) => void }) {
+export function HistoryList(p: { view: { states: { label: string; at: string }[]; pos: number } | null; onGoto: (pos: number) => void }) {
   if (!p.view) return null;
   const items = p.view.states.map((s, i) => ({ ...s, i })).reverse();
   return (

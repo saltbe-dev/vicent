@@ -58,18 +58,39 @@ type Request struct {
 	// server (an import): their MCP configuration is loaded, and only the
 	// Figma tools that read are allowed.
 	Figma bool
+	// Video makes this a video's run: no files, only Vicent's video tools
+	// for that video (ProjectID is unused).
+	Video string
 }
 
 // Tools the agent may use without asking: reading and editing files in the
 // project, and Vicent's own tools. Everything else is refused, the shell
 // included: the project's dev server is Vicent's to run.
 const (
-	allowed    = "Read,Edit,MultiEdit,Write,Glob,Grep,TodoWrite,mcp__vicent"
-	disallowed = "Bash,WebFetch,WebSearch,Task,NotebookEdit,Edit(.git/**),Write(.git/**),MultiEdit(.git/**)"
+	allowed = "Read,Edit,MultiEdit,Write,Glob,Grep,TodoWrite,mcp__vicent"
+	// A video's run touches no file: the video tools are all it has.
+	videoDisallowed = "Bash,Read,Edit,MultiEdit,Write,Glob,Grep,TodoWrite,WebFetch,WebSearch,Task,NotebookEdit"
+	disallowed      = "Bash,WebFetch,WebSearch,Task,NotebookEdit,Edit(.git/**),Write(.git/**),MultiEdit(.git/**)"
 )
 
 // Args is the CLI's command line for req (the prompt goes on stdin).
 func (r *Runner) Args(req Request, mcpConfig string) []string {
+	if req.Video != "" {
+		args := []string{
+			"-p",
+			"--output-format", "stream-json",
+			"--verbose",
+			"--disallowedTools=" + videoDisallowed,
+			"--mcp-config", mcpConfig,
+			"--strict-mcp-config",
+			"--append-system-prompt", VideoPrompt,
+			"--allowedTools=mcp__vicent",
+		}
+		if req.Session != "" {
+			args = append(args, "--resume", req.Session)
+		}
+		return args
+	}
 	args := []string{
 		"-p",
 		"--output-format", "stream-json",
@@ -93,7 +114,11 @@ func (r *Runner) Args(req Request, mcpConfig string) []string {
 // Run runs one request to its end, calling emit for every message.
 func (r *Runner) Run(ctx context.Context, req Request, emit func(Message)) (Result, error) {
 	var res Result
-	cfg, err := r.writeMCPConfig(req.ProjectID)
+	mcpArgs := []string{"mcp", "stdio", "--project", req.ProjectID}
+	if req.Video != "" {
+		mcpArgs = []string{"mcp", "stdio", "--video", req.Video}
+	}
+	cfg, err := r.writeMCPConfig(mcpArgs)
 	if err != nil {
 		return res, err
 	}
@@ -138,12 +163,12 @@ func (r *Runner) Run(ctx context.Context, req Request, emit func(Message)) (Resu
 	return res, nil
 }
 
-func (r *Runner) writeMCPConfig(project string) (string, error) {
+func (r *Runner) writeMCPConfig(mcpArgs []string) (string, error) {
 	if err := os.MkdirAll(r.RunsDir, 0o700); err != nil {
 		return "", err
 	}
 	cfg := map[string]any{"mcpServers": map[string]any{
-		"vicent": map[string]any{"type": "stdio", "command": r.Self, "args": []string{"mcp", "stdio", "--project", project}},
+		"vicent": map[string]any{"type": "stdio", "command": r.Self, "args": mcpArgs},
 	}}
 	b, _ := json.Marshal(cfg)
 	f, err := os.CreateTemp(r.RunsDir, "mcp-*.json")
