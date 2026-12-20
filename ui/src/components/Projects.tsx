@@ -240,7 +240,7 @@ function Welcome(p: { folders: string[]; suggested: SuggestedFolder[]; load: () 
             </div>
           )}
         </li>
-        <li className={`card p-5 ${has ? "" : "opacity-55"}`} aria-current={has ? "step" : undefined}>
+        <li className={`card p-5 ${has ? "" : "opacity-80"}`} aria-current={has ? "step" : undefined}>
           <Step n={2} done={false} title="Create your first project" />
           {has ? (
             <div className="mt-3 sm:pl-9">

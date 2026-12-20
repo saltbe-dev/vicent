@@ -7,6 +7,18 @@ Facts about third-party products, prices and terms were checked on **2026-12-18*
 the sources listed at the end. They change often: anything marked **unconfirmed** must be
 checked again before code depends on it.
 
+## UX first
+
+A permanent principle, set by the owner on 2026-12-20: **Vicent is built with the person who
+uses it in first place, with the same care as Brine.** When two ways of doing something
+compete, the clearer and kinder one for that person wins, even when it costs more work.
+
+Every new screen, and every change to one, passes the same bar before it is committed: the
+UX bar in [CLAUDE.md](../CLAUDE.md#the-ux-bar) (first look, every state, words, direct when
+possible, keyboard, touch and small screens, everyone, nothing lost), walked in the browser
+on a desktop and on a phone. [ux-audit.md](ux-audit.md) is the first full pass (before
+Phase 6) and lists what is still open.
+
 ## Summary of the recommendations
 
 | Question                  | Recommendation                                                                                                                                                                                                                |
