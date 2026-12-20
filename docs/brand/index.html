@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Vicent: logo options</title>
+    <style>
+      :root { color-scheme: dark; }
+      body { margin: 0; padding: 40px 32px 80px; background: #050505; color: #fafafa; font: 500 14px/1.55 Inter, ui-sans-serif, system-ui, sans-serif; }
+      main { max-width: 1180px; margin: 0 auto; }
+      h1 { font-size: 24px; margin: 0 0 6px; }
+      h2 { font-size: 17px; margin: 0; }
+      p { color: #a3a3a3; max-width: 70ch; margin: 6px 0 0; }
+      .lede { margin-bottom: 36px; }
+      section { border: 1px solid #262626; background: #141414; border-radius: 18px; padding: 24px; margin-top: 20px; }
+      section.pick { border-color: #fb923c; }
+      .tag { display: inline-block; margin-left: 8px; padding: 1px 9px; border-radius: 99px; font-size: 12px; background: linear-gradient(135deg, #fb923c, #f472b6); color: #1f0a04; font-weight: 600; vertical-align: 2px; }
+      .row { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 20px; align-items: stretch; }
+      figure { margin: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 10px; padding: 16px; border-radius: 14px; background: #0b0b0b; border: 1px solid #1f1f1f; }
+      figure.light { background: #f6f7f9; border-color: #e5e7eb; color: #111318; }
+      figure.grey { background: #2a2a2e; }
+      figcaption { font-size: 11.5px; color: #8c8c8c; white-space: nowrap; }
+      figure.light figcaption { color: #6b7280; }
+      .sizes { display: flex; align-items: flex-end; gap: 18px; }
+      img { display: block; }
+      .family { display: flex; gap: 28px; align-items: center; flex-wrap: wrap; margin-top: 16px; }
+      .family div { display: flex; flex-direction: column; align-items: center; gap: 8px; font-size: 12px; color: #8c8c8c; }
+      code { color: #fafafa; font: 12px ui-monospace, monospace; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Vicent: three logo options</h1>
+      <p class="lede">
+        The Saltbe family is an isometric cube: three faces, a thin dark outline, clean corners. Saltbe's is the
+        salt-white cube, Brine's the green one on a dark rounded tile. Vicent keeps the cube, the outline and the tile
+        (in its own plum), takes the coral-to-pink of its interface, and adds one mark of its own. Each option below
+        is drawn at the sizes it has to survive: 512, 64, 32 and 16 px. Files are in the folder of each option;
+        <code>node docs/brand/build.mjs</code> draws them all again.
+      </p>
+
+      <section>
+        <h2>The family</h2>
+        <div class="family">
+          <div>
+            <svg width="96" height="96" viewBox="0 0 512 512"><g stroke="#16212b" stroke-width="13" stroke-linejoin="round"><polygon points="256,40 443,148 256,256 69,148" fill="#f4fafd" /><polygon points="69,148 256,256 256,472 69,364" fill="#dceffa" /><polygon points="256,256 443,148 443,364 256,472" fill="#94a7b6" /></g></svg>
+            Saltbe
+          </div>
+          <div>
+            <svg width="96" height="96" viewBox="0 0 512 512"><defs><radialGradient id="b" cx="35%" cy="28%" r="85%"><stop offset="0" stop-color="#0d2a3a" /><stop offset="1" stop-color="#050d1b" /></radialGradient></defs><rect width="512" height="512" rx="113" fill="url(#b)" /><g stroke="#04131c" stroke-width="9" stroke-linejoin="round"><polygon points="256,120 379,191 256,262 133,191" fill="#7be2bd" /><polygon points="133,191 256,262 256,404 133,333" fill="#34d399" /><polygon points="256,262 379,191 379,333 256,404" fill="#259471" /></g></svg>
+            Brine
+          </div>
+          <div><img src="facet/icon.svg" width="96" height="96" alt="" />Vicent (A)</div>
+          <div><img src="swatch/icon.svg" width="96" height="96" alt="" />Vicent (B)</div>
+          <div><img src="stroke/icon.svg" width="96" height="96" alt="" />Vicent (C)</div>
+        </div>
+      </section>
+
+      <script>
+        const options = [
+          ["facet", "A. Facet", true, "The corner that faces you is cut away, and the cut is a V: Vicent's initial, and the cut every edit is (a crop, a trim, a slice of a clip). One shape, so it holds at 16 px and in one color, and nobody else in the family has it."],
+          ["swatch", "B. Swatch", false, "One face turns into a palette: three swatches from peach to pink. It says color and creation at a glance at large sizes; at 16 px the swatches blur into one face, and in one color it loses most of its idea."],
+          ["stroke", "C. Stroke", false, "Saltbe's own salt cube with one stroke of paint across it, coral to pink. The closest to the parent brand and the most playful, but the stroke hides the cube at small sizes and breaks the clean corners the family is known for."],
+        ];
+        const fig = (cls, inner, caption) => `<figure class="${cls}">${inner}<figcaption>${caption}</figcaption></figure>`;
+        const img = (src, w, h = w) => `<img src="${src}" width="${w}" height="${h}" alt="">`;
+        for (const [id, name, pick, why] of options) {
+          const sizes = (file) => `<div class="sizes">${[64, 32, 16].map((s) => img(`${id}/${file}`, s)).join("")}</div>`;
+          document.querySelector("main").insertAdjacentHTML(
+            "beforeend",
+            `<section class="${pick ? "pick" : ""}"><h2>${name}${pick ? '<span class="tag">Recommended</span>' : ""}</h2><p>${why}</p>
+            <div class="row">
+              ${fig("", img(`${id}/icon.svg`, 176), "icon.svg · app icon")}
+              ${fig("", sizes("icon.svg"), "icon.svg · 64, 32, 16")}
+              ${fig("grey", sizes("favicon.svg"), "favicon.svg · 64, 32, 16")}
+              ${fig("light", sizes("favicon.svg"), "on a light tab bar")}
+              ${fig("light", img(`${id}/mark.svg`, 120), "mark.svg")}
+              ${fig("", `<div style="color:#fafafa" class="sizes">${[96, 32, 16].map((s) => `<span style="display:block;width:${s}px;height:${s}px;background:currentColor;-webkit-mask:url(${id}/mono.svg) center/contain no-repeat;mask:url(${id}/mono.svg) center/contain no-repeat"></span>`).join("")}</div>`, "mono.svg · white")}
+              ${fig("light", `<div class="sizes">${[96, 32, 16].map((s) => `<span style="display:block;width:${s}px;height:${s}px;background:#111318;-webkit-mask:url(${id}/mono.svg) center/contain no-repeat;mask:url(${id}/mono.svg) center/contain no-repeat"></span>`).join("")}</div>`, "mono.svg · black")}
+            </div>
+            <div class="row">
+              ${fig("", img(`${id}/logo-on-dark.svg`, 258, 60), "logo-on-dark.svg")}
+              ${fig("light", img(`${id}/logo.svg`, 258, 60), "logo.svg (inline, it takes the text color)")}
+            </div></section>`,
+          );
+        }
+      </script>
+    </main>
+  </body>
+</html>

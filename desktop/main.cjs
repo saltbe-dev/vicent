@@ -61,6 +61,7 @@ async function open() {
     width: 1440,
     height: 900,
     title: "Vicent",
+    icon: path.join(__dirname, "icon.png"), // docs/brand/facet/icon.svg at 512 px
     backgroundColor: "#0b0b0f",
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
   });

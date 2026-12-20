@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError } from "./lib/api";
 import { Projects } from "./components/Projects";
 import { ProjectView } from "./components/ProjectView";
+import { Logo } from "./components/Logo";
 import { Dialogs } from "./components/Dialogs";
 
 /** The page shown for the address: the projects, or one project. */
@@ -51,7 +52,7 @@ export function App() {
     return (
       <main className="grid h-full place-items-center p-6 text-center">
         <div className="max-w-md">
-          <span className="mx-auto mb-4 grid size-10 place-items-center rounded-xl bg-[image:var(--gradient)] text-[16px] font-bold text-black">V</span>
+          <Logo size={48} className="mb-4" />
           <h1 className="mb-2 text-xl font-semibold">Vicent</h1>
           <p className="text-[var(--t2)]">
             {error || "Not signed in."} Run <code className="text-[var(--t1)]">vicent ui --open</code> on this computer, or open
