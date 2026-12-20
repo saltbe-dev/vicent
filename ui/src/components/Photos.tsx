@@ -111,12 +111,15 @@ export function Photos() {
           <h1 className="text-xl font-semibold">Photos</h1>
           <p className="mt-1 text-[13px] text-[var(--t2)]">Edit with your presets and adjustments. Vicent works on its own copy: your files are never changed.</p>
         </div>
-        <button type="button" className="btn" disabled={busy} onClick={() => files.current?.click()}>
+        {/* One main action: adding, until there is something to export. */}
+        <button type="button" className={`btn ${photos.length === 0 ? "btn-primary" : ""}`} disabled={busy} onClick={() => files.current?.click()}>
           {busy ? <Loader2 className="animate-spin" /> : <Upload />} Add photos
         </button>
-        <button type="button" className="btn btn-primary" onClick={() => setBatching((b) => !b)} aria-expanded={batching}>
-          <FolderOutput /> Batch export
-        </button>
+        {(photos.length > 0 || batching) && (
+          <button type="button" className="btn btn-primary" onClick={() => setBatching((b) => !b)} aria-expanded={batching}>
+            <FolderOutput /> Batch export
+          </button>
+        )}
         <input
           ref={files}
           type="file"

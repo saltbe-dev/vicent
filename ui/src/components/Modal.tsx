@@ -63,7 +63,7 @@ export function Modal(p: { title: string; onClose: () => void; busy?: boolean; h
         aria-modal="true"
         aria-labelledby={title}
         tabIndex={-1}
-        className="card max-h-[92dvh] w-full overflow-y-auto rounded-b-none p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] outline-none sm:max-w-md sm:rounded-b-[var(--radius)] sm:pb-5"
+        className="quiet card max-h-[92dvh] w-full overflow-y-auto rounded-b-none p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] outline-none sm:max-w-md sm:rounded-b-[var(--radius)] sm:pb-5"
       >
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <h2 id={title} className="mr-auto text-[15px] font-semibold">

@@ -1,6 +1,6 @@
 import { ask } from "../lib/ask";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, Download, Frame as FrameIcon, History as HistoryIcon, MessageSquare, Minus, MousePointer2, Plus, Shapes, Undo2, X } from "lucide-react";
+import { ArrowLeft, Download, Frame as FrameIcon, History as HistoryIcon, MessageSquare, Minus, Keyboard, MousePointer2, Plus, Shapes, Undo2, X } from "lucide-react";
 import { api, listen, type DevStatus, type Frame, type HistoryEntry, type Message, type ProjectView as PV, type RunInfo, type Token, type Component } from "../lib/api";
 import { pickBody, pickCommand, pickStep, readPick, type Box, type PickCommand, type PickMessage, type PickRect, type PickStep } from "../lib/pick";
 import { lastUndoable } from "../lib/history";
@@ -12,12 +12,27 @@ import { PickPanel, type QuickOp } from "./PickPanel";
 import { AddFrame } from "./AddFrame";
 import { Library } from "./Library";
 import { Export } from "./Export";
+import { Modal } from "./Modal";
 
 /** What is picked in a frame, and where it is in that frame's page. */
 export type Pick = { frame: string; msg: Extract<PickMessage, { kind: "select" | "move" }>; rect: PickRect };
 
 /** First requests to start from: the person can change the words before sending. */
 const STARTERS = ["Make this a to-do app with three screens: list, new task, settings", "Give it a calm dark look with one accent color", "Add a sign-in screen as a new frame"];
+
+/** The keys of a project, as a person reads them (? shows them). */
+const KEYS: [string, string][] = [
+  ["S", "Turn Select on or off"],
+  ["↑ ↓", "In Select: the element around, or the first one inside"],
+  ["← →", "In Select: the element before or after"],
+  ["Shift click", "In Select: add an element to the selection"],
+  ["Enter", "Write the request for what is selected, then send it"],
+  ["Esc", "Let go of the selection, then leave Select"],
+  ["Ctrl Z", "Undo the last change (⌘ Z on a Mac)"],
+  ["+ −", "Zoom in or out"],
+  ["0", "Fit every frame"],
+  ["?", "Show this list"],
+];
 
 /** One project: the canvas of frames, the chat and the history. */
 export function ProjectView({ id }: { id: string }) {
@@ -45,6 +60,7 @@ export function ProjectView({ id }: { id: string }) {
   const [panel, setPanel] = useState(true);
   const [adding, setAdding] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [keys, setKeys] = useState(false);
   const [zoom, setZoom] = useState(0.5);
   const [fitSignal, setFitSignal] = useState(0);
   const [zoomSignal, setZoomSignal] = useState({ factor: 1, n: 0 });
@@ -166,7 +182,7 @@ export function ProjectView({ id }: { id: string }) {
     tell(null, { cmd: "more", on: more });
   }, [more, tell]);
 
-  // Keys: S toggles Select, Ctrl/⌘+Z undoes the last change. In Select the
+  // Keys (the list a person sees is KEYS, below): S toggles Select, Ctrl/⌘+Z undoes the last change. In Select the
   // arrows walk the page's hierarchy, Enter goes to the request, Esc drops
   // what is picked and then leaves Select.
   useEffect(() => {
@@ -179,7 +195,11 @@ export function ProjectView({ id }: { id: string }) {
         return;
       }
       if (e.metaKey || e.ctrlKey) return;
-      if (e.key === "s") setSelecting((s) => !s);
+      if (e.key === "?") setKeys(true);
+      else if (e.key === "0" || e.key === "1") setFitSignal((n) => n + 1);
+      else if (e.key === "+" || e.key === "=") setZoomSignal((z) => ({ factor: 1.25, n: z.n + 1 }));
+      else if (e.key === "-") setZoomSignal((z) => ({ factor: 1 / 1.25, n: z.n + 1 }));
+      else if (e.key === "s") setSelecting((s) => !s);
       else if (e.key === "Escape") {
         if (pick) dropPick();
         else setSelecting(false);
@@ -346,6 +366,9 @@ export function ProjectView({ id }: { id: string }) {
         >
           <Undo2 />
         </button>
+        <button type="button" className="btn btn-ghost btn-icon hidden md:inline-flex" onClick={() => setKeys(true)} aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">
+          <Keyboard />
+        </button>
         <button type="button" className="btn btn-primary" disabled={!frames.length} onClick={() => setExporting(true)} aria-label="Export">
           <Download /> <span className="hidden sm:inline">Export</span>
         </button>
@@ -384,7 +407,7 @@ export function ProjectView({ id }: { id: string }) {
             onZoom={setZoom}
             onView={() => setViewTick((n) => n + 1)}
           />
-          {!ready && <DevOverlay dev={dev} />}
+          {!ready && <DevOverlay dev={dev} onRetry={() => api.open(id).then(setPV, fail)} />}
           {pick && (
             <PickPanel
               pick={pick}
@@ -490,6 +513,24 @@ export function ProjectView({ id }: { id: string }) {
           </button>
         ))}
       </nav>
+      {keys && (
+        <Modal title="Keyboard shortcuts" onClose={() => setKeys(false)}>
+          <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2.5 text-[13px]">
+            {KEYS.map(([k, what]) => (
+              <div key={k} className="contents">
+                <dt className="flex gap-1">
+                  {k.split(" ").map((x) => (
+                    <kbd key={x} className="rounded-md border border-[var(--line-2)] bg-[var(--panel-2)] px-1.5 py-0.5 font-sans text-[12px]">
+                      {x}
+                    </kbd>
+                  ))}
+                </dt>
+                <dd className="text-[var(--t2)]">{what}</dd>
+              </div>
+            ))}
+          </dl>
+        </Modal>
+      )}
       {exporting && pv && <Export project={id} name={pv.project.name} frames={frames} onClose={() => setExporting(false)} />}
       {adding && pv && (
         <AddFrame
@@ -529,12 +570,16 @@ function DevChip({ dev }: { dev: DevStatus }) {
   );
 }
 
-function DevOverlay({ dev }: { dev: DevStatus }) {
+function DevOverlay({ dev, onRetry }: { dev: DevStatus; onRetry: () => void }) {
   if (dev.state !== "failed") return null;
   return (
-    <div className="card absolute inset-x-4 bottom-4 border-[var(--danger)]/40 p-4 text-[13px]">
-      <p className="mb-2 font-semibold">The project's dev server is not running.</p>
-      <p className="text-[var(--t2)]">{dev.error}</p>
+    <div className="card absolute inset-x-4 bottom-4 border-[var(--danger)]/40 p-4 text-[13px]" role="alert">
+      <p className="mb-1 font-semibold">Your app did not start, so the frames are empty.</p>
+      <p className="mb-3 text-[var(--t2)]">You can ask the agent in the chat to fix it, or start it again.</p>
+      <pre className="mb-3 max-h-32 overflow-auto rounded-lg bg-[#0c0c0c] p-2.5 font-mono text-[11.5px] whitespace-pre-wrap text-[var(--t2)]">{dev.error}</pre>
+      <button type="button" className="btn" onClick={onRetry}>
+        Start again
+      </button>
     </div>
   );
 }

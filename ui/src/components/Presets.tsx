@@ -119,12 +119,15 @@ export function Presets() {
           <h1 className="text-xl font-semibold">Presets</h1>
           <p className="mt-1 text-[13px] text-[var(--t2)]">Lightroom presets, LUTs and Photoshop actions, each previewed on a photo. Drop files here to import.</p>
         </div>
-        <button type="button" className="btn" disabled={busy} onClick={() => files.current?.click()}>
+        {/* One main action: importing, until there is something to choose from. */}
+        <button type="button" className={`btn ${shownTotal === 0 ? "btn-primary" : ""}`} disabled={busy} onClick={() => files.current?.click()}>
           {busy ? <Loader2 className="animate-spin" /> : <Upload />} Import
         </button>
-        <button type="button" className="btn btn-primary" onClick={() => setSuggesting((s) => !s)} aria-expanded={suggesting}>
-          <Wand2 /> Which preset for my photo?
-        </button>
+        {shownTotal > 0 && (
+          <button type="button" className="btn btn-primary" onClick={() => setSuggesting((s) => !s)} aria-expanded={suggesting}>
+            <Wand2 /> Which preset for my photo?
+          </button>
+        )}
         <input
           ref={files}
           type="file"

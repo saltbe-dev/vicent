@@ -101,7 +101,7 @@ export function Videos() {
         </button>
       </header>
       {error && (
-        <p className="mb-4 flex items-center gap-2 text-[13px] text-[var(--danger)]">
+        <p className="mb-4 flex items-center gap-2 text-[13px] text-[var(--danger)]" role="alert">
           {error}
           <button type="button" className="btn btn-ghost btn-icon" aria-label="Dismiss" onClick={() => setError("")}>
             <X />
@@ -129,6 +129,11 @@ export function Videos() {
           <Film className="size-8 text-[var(--t3)]" strokeWidth={1.4} />
           <p className="font-medium">No videos yet</p>
           <p className="max-w-sm text-[13px] text-[var(--t2)]">Add one from an allowed folder. Vicent makes a light copy to edit on; your file stays as it is.</p>
+          {status?.ffmpeg !== false && (
+            <button type="button" className="btn mt-3" onClick={() => setAdding(true)}>
+              <Plus /> Add video
+            </button>
+          )}
         </div>
       ) : (
         <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
