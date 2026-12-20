@@ -48,6 +48,28 @@ export function fit(rects: Rect[], area: Rect, pad = 48, label = 28): View {
   };
 }
 
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/** Two fingers that were at `from` and are now at `to`: the view zooms by
+ * how far they spread and moves with the point between them. */
+export function pinch(v: View, from: [Point, Point], to: [Point, Point]): View {
+  const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+  const mid = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const d0 = dist(from[0], from[1]);
+  const m0 = mid(from[0], from[1]);
+  const m1 = mid(to[0], to[1]);
+  const z = zoomAt(v, d0 > 0 ? dist(to[0], to[1]) / d0 : 1, m0.x, m0.y);
+  return { zoom: z.zoom, x: z.x + m1.x - m0.x, y: z.y + m1.y - m0.y };
+}
+
+/** The room left around the frames when they are fitted: less on a phone. */
+export function fitPad(area: Rect): number {
+  return area.width < 560 ? 16 : 48;
+}
+
 /** Zooms by factor around the middle of area. */
 export function zoomIn(v: View, factor: number, area: Rect): View {
   return zoomAt(v, factor, area.x + area.width / 2, area.y + area.height / 2);

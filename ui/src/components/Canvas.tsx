@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import type { Frame } from "../lib/api";
-import { fit, inside, openArea, visible, zoomAt, zoomIn, type Rect, type View } from "../lib/canvas";
+import { fit, fitPad, inside, openArea, pinch, visible, zoomAt, zoomIn, type Point, type Rect, type View } from "../lib/canvas";
 
 /** The sandbox of a frame: the page runs, but cannot reach the UI around it. */
 const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads";
@@ -25,6 +25,7 @@ interface Props {
 
 type Drag =
   | { kind: "pan"; sx: number; sy: number; vx: number; vy: number }
+  | { kind: "pinch"; ids: [number, number]; from: [Point, Point]; view: View }
   | { kind: "frame"; id: string; sx: number; sy: number; fx: number; fy: number; moved: boolean };
 
 /**
@@ -39,6 +40,10 @@ export function Canvas(p: Props) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const [moving, setMoving] = useState<{ id: string; x: number; y: number } | null>(null);
   const fitted = useRef(false);
+  // Whether the person moved the view since it was last fitted: until then
+  // a new size (a turned phone, a panel opened) fits the frames again.
+  const touched = useRef(false);
+  const fingers = useRef(new Map<number, Point>()).current;
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -59,7 +64,10 @@ export function Canvas(p: Props) {
   }, []);
 
   const doFit = useCallback(() => {
-    if (size.w) setView(fit(p.frames, area()));
+    if (!size.w) return;
+    const a = area();
+    touched.current = false;
+    setView(fit(p.frames, a, fitPad(a)));
   }, [p.frames, size, area]);
 
   // Fit once the frames and the size are known, and on request.
@@ -70,11 +78,17 @@ export function Canvas(p: Props) {
     }
   }, [doFit, size.w, p.frames.length]);
   useEffect(() => {
+    if (fitted.current && !touched.current && size.w && p.frames.length) doFit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [size.w, size.h]);
+  useEffect(() => {
     if (p.fitSignal) doFit();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.fitSignal]);
   useEffect(() => {
-    if (p.zoomSignal.n) setView((v) => zoomIn(v, p.zoomSignal.factor, area()));
+    if (!p.zoomSignal.n) return;
+    touched.current = true;
+    setView((v) => zoomIn(v, p.zoomSignal.factor, area()));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.zoomSignal.n]);
   // New frames (the agent made screens) that land out of sight bring every
@@ -107,6 +121,7 @@ export function Canvas(p: Props) {
     const on = (e: WheelEvent) => {
       e.preventDefault();
       const r = el.getBoundingClientRect();
+      touched.current = true;
       if (e.ctrlKey || e.metaKey) {
         setView((v) => zoomAt(v, Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top));
       } else {
@@ -120,7 +135,19 @@ export function Canvas(p: Props) {
   const down = (e: RPointerEvent) => {
     if (e.button !== 0 && e.button !== 1) return;
     (e.target as Element).setPointerCapture?.(e.pointerId);
+    fingers.set(e.pointerId, at(e));
+    if (fingers.size === 2) {
+      // Two fingers: they zoom and move the view together.
+      const [a, b] = [...fingers.entries()];
+      setDrag({ kind: "pinch", ids: [a[0], b[0]], from: [a[1], b[1]], view });
+      return;
+    }
     setDrag({ kind: "pan", sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y });
+  };
+  /** Where a pointer is, in the canvas' own coordinates. */
+  const at = (e: RPointerEvent): Point => {
+    const r = box.current?.getBoundingClientRect();
+    return { x: e.clientX - (r?.left ?? 0), y: e.clientY - (r?.top ?? 0) };
   };
   const frameDown = (e: RPointerEvent, f: Frame) => {
     if (e.button !== 0) return;
@@ -129,18 +156,39 @@ export function Canvas(p: Props) {
     setDrag({ kind: "frame", id: f.id, sx: e.clientX, sy: e.clientY, fx: f.x, fy: f.y, moved: false });
   };
   const move = (e: RPointerEvent) => {
+    if (fingers.has(e.pointerId)) fingers.set(e.pointerId, at(e));
     if (!drag) return;
+    if (drag.kind === "pinch") {
+      const [a, b] = [fingers.get(drag.ids[0]), fingers.get(drag.ids[1])];
+      if (a && b) {
+        touched.current = true;
+        setView(pinch(drag.view, drag.from, [a, b]));
+      }
+      return;
+    }
     const dx = e.clientX - drag.sx;
     const dy = e.clientY - drag.sy;
-    if (drag.kind === "pan") setView((v) => ({ ...v, x: drag.vx + dx, y: drag.vy + dy }));
-    else {
+    if (drag.kind === "pan") {
+      if (dx || dy) touched.current = true;
+      setView((v) => ({ ...v, x: drag.vx + dx, y: drag.vy + dy }));
+    } else {
       if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
       drag.moved = true;
       setMoving({ id: drag.id, x: Math.round(drag.fx + dx / view.zoom), y: Math.round(drag.fy + dy / view.zoom) });
     }
   };
-  const up = () => {
+  const up = (e: RPointerEvent) => {
+    fingers.delete(e.pointerId);
     if (drag?.kind === "frame" && moving) p.onMoveFrame(moving.id, moving.x, moving.y);
+    else if (drag?.kind === "frame" && !drag.moved) {
+      // A tap on a frame's name: that frame, as large as it fits.
+      const f = p.frames.find((x) => x.id === drag.id);
+      const a = area();
+      if (f && size.w) {
+        touched.current = true;
+        setView(fit([f], a, fitPad(a)));
+      }
+    }
     setDrag(null);
     setMoving(null);
   };
@@ -166,7 +214,7 @@ export function Canvas(p: Props) {
                 className="absolute bottom-full left-0 flex w-full cursor-grab items-center justify-between gap-2 pb-[0.4em] text-[var(--t2)] select-none"
                 style={{ fontSize: label }}
                 onPointerDown={(e) => frameDown(e, f)}
-                title="Drag to move the frame"
+                title="Click to zoom to this frame, drag to move it"
               >
                 <span className={`truncate font-medium ${p.selected === f.id ? "text-[var(--blue)]" : ""}`}>{f.name}</span>
                 <span className="flex shrink-0 items-center gap-[0.6em] text-[var(--t3)]">
@@ -214,13 +262,17 @@ function FrameMenu({ onAction }: { onAction: (a: "remove" | "reload" | "tab") =>
   const [open, setOpen] = useState(false);
   return (
     <span className="relative" onPointerDown={(e) => e.stopPropagation()}>
-      <button type="button" className="px-[0.3em] hover:text-[var(--t1)]" aria-label="Frame menu" onClick={() => setOpen((o) => !o)}>
+      <button type="button" className="-my-[0.5em] px-[0.5em] py-[0.5em] hover:text-[var(--t1)]" aria-label="Frame menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         •••
       </button>
       {open && (
         <span
           className="absolute top-full right-0 z-10 flex min-w-[9em] flex-col rounded-[0.9em] border border-[var(--line)] bg-[var(--panel)] p-[0.3em] text-[var(--t1)]"
+          role="menu"
           onMouseLeave={() => setOpen(false)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setOpen(false);
+          }}
         >
           {(
             [
@@ -232,7 +284,8 @@ function FrameMenu({ onAction }: { onAction: (a: "remove" | "reload" | "tab") =>
             <button
               key={a}
               type="button"
-              className="rounded-[0.6em] px-[0.8em] py-[0.35em] text-left hover:bg-[var(--panel-2)]"
+              role="menuitem"
+              className="rounded-[0.6em] px-[0.8em] py-[0.55em] text-left hover:bg-[var(--panel-2)]"
               onClick={() => {
                 setOpen(false);
                 onAction(a);

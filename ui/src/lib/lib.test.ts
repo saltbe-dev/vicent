@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { ask, dialogKey, listen, tabWraps, type Asked } from "./ask";
 import { captionAt, captionStyle, clock, cropBox, cutAt, defaultExportDir, editedLength, exportLabel, kept, outTime, skipTo, waveform, withCut, withRestored, type VideoExport } from "./video";
-import { fit, inside, openArea, visible, zoomAt, zoomIn } from "./canvas";
+import { fit, fitPad, inside, openArea, pinch, visible, zoomAt, zoomIn } from "./canvas";
 import { actionOf, lastUndoable } from "./history";
 import { describe as describeEl, fileLine, foldPath, nameParts, pickBody, pickStep, placePanel, readPick, sourceOf } from "./pick";
 import type { HistoryEntry } from "./api";
@@ -402,5 +402,24 @@ describe("a window keeps the focus", () => {
     expect(tabWraps(-1, 3, false)).toBe(0);
     expect(tabWraps(-1, 3, true)).toBe(2);
     expect(tabWraps(-1, 0, false)).toBeNull();
+  });
+});
+
+describe("two fingers on the canvas", () => {
+  const v = { x: 100, y: 50, zoom: 0.5 };
+  it("zooms by how far they spread, around the point between them", () => {
+    const out = pinch(v, [{ x: 100, y: 200 }, { x: 200, y: 200 }], [{ x: 50, y: 200 }, { x: 250, y: 200 }]);
+    expect(out.zoom).toBeCloseTo(1);
+    // The world point under the middle (150, 200) stays there.
+    expect((150 - out.x) / out.zoom).toBeCloseTo((150 - v.x) / v.zoom);
+    expect((200 - out.y) / out.zoom).toBeCloseTo((200 - v.y) / v.zoom);
+  });
+  it("moves with them when they move together", () => {
+    const out = pinch(v, [{ x: 100, y: 200 }, { x: 200, y: 200 }], [{ x: 130, y: 240 }, { x: 230, y: 240 }]);
+    expect(out).toEqual({ zoom: 0.5, x: 130, y: 90 });
+  });
+  it("leaves less room around the frames on a phone", () => {
+    expect(fitPad({ x: 0, y: 0, width: 374, height: 600 })).toBe(16);
+    expect(fitPad({ x: 0, y: 0, width: 1000, height: 600 })).toBe(48);
   });
 });

@@ -16,6 +16,9 @@ import { Export } from "./Export";
 /** What is picked in a frame, and where it is in that frame's page. */
 export type Pick = { frame: string; msg: Extract<PickMessage, { kind: "select" | "move" }>; rect: PickRect };
 
+/** First requests to start from: the person can change the words before sending. */
+const STARTERS = ["Make this a to-do app with three screens: list, new task, settings", "Give it a calm dark look with one accent color", "Add a sign-in screen as a new frame"];
+
 /** One project: the canvas of frames, the chat and the history. */
 export function ProjectView({ id }: { id: string }) {
   const [pv, setPV] = useState<PV | null>(null);
@@ -293,52 +296,58 @@ export function ProjectView({ id }: { id: string }) {
   const last = lastUndoable(history);
   return (
     <div className="flex h-full flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-1.5 px-2 sm:px-3">
-        <button type="button" className="btn btn-ghost btn-icon" onClick={() => go("/")} aria-label="Projects" title="Projects">
+      <header className="flex shrink-0 flex-wrap items-center gap-1.5 px-2 py-1.5 sm:px-3 md:h-12 md:flex-nowrap md:py-0">
+        <button type="button" className="btn btn-ghost btn-icon" onClick={() => go("/")} aria-label="Back to projects" title="Back to projects">
           <ArrowLeft />
         </button>
-        <h1 className="mr-1 truncate text-[14px] font-semibold">{pv?.project.name ?? "…"}</h1>
+        <h1 className="mr-1 min-w-0 truncate text-[14px] font-semibold">{pv?.project.name ?? "…"}</h1>
         <DevChip dev={dev} />
         <span className="flex-1" />
-        <button
-          type="button"
-          className={`btn ${selecting ? "accent-ring" : ""}`}
-          aria-pressed={selecting}
-          disabled={!ready}
-          onClick={() => setSelecting((s) => !s)}
-          title="Select (S): click an element to change it, Shift+click for several, drag one to move it"
-        >
-          <MousePointer2 /> <span className="hidden sm:inline">Select</span>
-        </button>
-        <button type="button" className="btn" onClick={() => setAdding(true)} title="Add a frame">
-          <Plus /> <span className="hidden sm:inline">Frame</span>
-        </button>
-        <span className="hidden items-center rounded-full border border-[var(--line)] bg-[var(--panel-2)] lg:flex">
-          <button type="button" className="btn btn-ghost btn-icon" onClick={() => setZoomSignal((z) => ({ factor: 1 / 1.25, n: z.n + 1 }))} aria-label="Zoom out">
-            <Minus />
+        {/* The canvas' tools: on a phone a row of their own, while the canvas shows. */}
+        <div className={`order-last w-full items-center gap-1.5 md:order-none md:flex md:w-auto ${panel ? "hidden" : "flex"}`}>
+          <button
+            type="button"
+            className={`btn ${selecting ? "accent-ring" : ""}`}
+            aria-pressed={selecting}
+            disabled={!ready}
+            onClick={() => setSelecting((s) => !s)}
+            title="Select (S): click an element to change it, Shift+click for several, drag one to move it"
+          >
+            <MousePointer2 /> Select
           </button>
-          <button type="button" className="min-w-12 text-center text-[12px] text-[var(--t2)] tabular-nums hover:text-[var(--t1)]" onClick={() => setFitSignal((n) => n + 1)} title="Fit every frame">
-            {Math.round(zoom * 100)}%
+          <button type="button" className="btn" onClick={() => setAdding(true)} title="Add a frame">
+            <Plus /> Frame
           </button>
-          <button type="button" className="btn btn-ghost btn-icon" onClick={() => setZoomSignal((z) => ({ factor: 1.25, n: z.n + 1 }))} aria-label="Zoom in">
-            <Plus />
-          </button>
-        </span>
+          <span className="ml-auto flex items-center rounded-full border border-[var(--line)] bg-[var(--panel-2)] md:ml-0" role="group" aria-label="Zoom">
+            <button type="button" className="btn btn-ghost btn-icon" onClick={() => setZoomSignal((z) => ({ factor: 1 / 1.25, n: z.n + 1 }))} aria-label="Zoom out">
+              <Minus />
+            </button>
+            <button
+              type="button"
+              className="min-w-12 self-stretch rounded-md text-center text-[12px] text-[var(--t2)] tabular-nums hover:text-[var(--t1)]"
+              onClick={() => setFitSignal((n) => n + 1)}
+              title="Fit every frame"
+              aria-label={`Zoom ${Math.round(zoom * 100)}%. Fit every frame`}
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button type="button" className="btn btn-ghost btn-icon" onClick={() => setZoomSignal((z) => ({ factor: 1.25, n: z.n + 1 }))} aria-label="Zoom in">
+              <Plus />
+            </button>
+          </span>
+        </div>
         <button
           type="button"
           className="btn btn-icon"
           disabled={!last || !!run}
           onClick={() => void undoLast()}
-          aria-label="Undo"
+          aria-label={last ? `Undo: ${last.subject.replace(/^vicent: /, "")}` : "Undo"}
           title={last ? `Undo: ${last.subject.replace(/^vicent: /, "")} (Ctrl+Z)` : "Nothing to undo"}
         >
           <Undo2 />
         </button>
-        <button type="button" className="btn btn-primary" disabled={!frames.length} onClick={() => setExporting(true)}>
+        <button type="button" className="btn btn-primary" disabled={!frames.length} onClick={() => setExporting(true)} aria-label="Export">
           <Download /> <span className="hidden sm:inline">Export</span>
-        </button>
-        <button type="button" className="btn btn-icon md:hidden" onClick={() => setPanel((s) => !s)} aria-label={panel ? "Show the canvas" : "Show the chat"}>
-          {panel ? <FrameIcon /> : <MessageSquare />}
         </button>
       </header>
       {error && (
@@ -403,7 +412,7 @@ export function ProjectView({ id }: { id: string }) {
           )}
         </div>
         <aside data-canvas-cover className={`card flex min-h-0 w-full flex-col overflow-hidden md:w-[380px] ${panel ? "" : "hidden md:flex"}`}>
-          <nav className="flex gap-1 border-b border-[var(--line)] p-2">
+          <nav className="hidden gap-1 border-b border-[var(--line)] p-2 md:flex" aria-label="Panel">
             {(
               [
                 ["chat", "Chat", MessageSquare],
@@ -420,6 +429,15 @@ export function ProjectView({ id }: { id: string }) {
             <Chat
               messages={messages}
               run={run}
+              starters={STARTERS}
+              onSelect={
+                ready
+                  ? () => {
+                      setPanel(false);
+                      setSelecting(true);
+                    }
+                  : undefined
+              }
               onSend={(text) => api.ask(id, { text }).then(() => undefined, fail)}
               onStop={() => api.cancel(id).catch(fail)}
             />
@@ -445,6 +463,33 @@ export function ProjectView({ id }: { id: string }) {
           )}
         </aside>
       </div>
+      {/* On a phone: the canvas and the panel's tabs, one at a time, under the thumb. */}
+      <nav aria-label="Views" className="grid shrink-0 grid-cols-4 gap-1 border-t border-[var(--line)] px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] md:hidden">
+        <button type="button" className="nav-item" aria-current={!panel} onClick={() => setPanel(false)}>
+          <FrameIcon /> Design
+        </button>
+        {(
+          [
+            ["chat", "Chat", MessageSquare],
+            ["history", "History", HistoryIcon],
+            ["library", "Library", Shapes],
+          ] as const
+        ).map(([t, label, Icon]) => (
+          <button
+            key={t}
+            type="button"
+            className="nav-item relative"
+            aria-current={panel && tab === t}
+            onClick={() => {
+              setTab(t);
+              setPanel(true);
+            }}
+          >
+            <Icon /> {label}
+            {t === "chat" && run && <span className="live-dot absolute top-1.5 right-[calc(50%-1.1rem)] text-[var(--orange)]" aria-label="The agent is working" />}
+          </button>
+        ))}
+      </nav>
       {exporting && pv && <Export project={id} name={pv.project.name} frames={frames} onClose={() => setExporting(false)} />}
       {adding && pv && (
         <AddFrame

@@ -362,7 +362,8 @@ body {
   }
   .input,
   .field,
-  .field input {
+  .field input,
+  .field-text {
     font-size: 16px;
   }
   .input {

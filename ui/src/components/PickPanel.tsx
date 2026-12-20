@@ -248,8 +248,8 @@ export function PickPanel(p: Props) {
           ref={field}
           rows={narrow ? 1 : 2}
           aria-label={move ? "Notes for the move" : "What should change"}
-          className="quiet min-h-0 flex-1 resize-none bg-transparent px-2 py-1 text-[13px] placeholder:text-[var(--t3)]"
-          placeholder={p.busy ? "The agent is still working…" : move ? "Notes (optional)" : els.length > 1 ? "What should change in all of them?" : "What should change? (more rounded, in every screen…)"}
+          className="field-text quiet min-h-0 flex-1 resize-none bg-transparent px-2 py-1 text-[13px] placeholder:text-[var(--t3)]"
+          placeholder={p.busy ? "The agent is still working…" : move ? "Notes (optional)" : els.length > 1 ? "What should change in all?" : "What should change?"}
           value={note}
           onChange={(e) => setNote(e.target.value)}
           onKeyDown={(e) => {
