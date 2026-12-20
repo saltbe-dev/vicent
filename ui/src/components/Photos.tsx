@@ -1,3 +1,4 @@
+import { ask } from "../lib/ask";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -180,8 +181,8 @@ export function Photos() {
                     className="btn btn-ghost btn-icon"
                     aria-label={`Remove ${p.name} from Vicent`}
                     title="Remove Vicent's copy (your file stays)"
-                    onClick={() => {
-                      if (!confirm(`Remove ${p.name} and its edits from Vicent? Your own file stays.`)) return;
+                    onClick={async () => {
+                      if (!(await ask({ title: `Remove ${p.name}?`, body: "Vicent's copy and its edits and versions go. Your own file stays.", confirm: "Remove", danger: true }))) return;
                       presetsApi.removePhoto(p.id).then(() => {
                         setSelected((s) => s.filter((x) => x !== p.id));
                         load();
@@ -879,8 +880,16 @@ function BatchPanel(p: { photos: Photo[]; presets: Preset[]; selected: string[];
                 <button
                   type="button"
                   className="btn btn-ghost"
-                  onClick={() => {
-                    if (!confirm(`Remove the ${b.files.length} files this batch wrote? Files changed since are kept.`)) return;
+                  onClick={async () => {
+                    const n = b.files.length;
+                    const one = n === 1;
+                    const ok = await ask({
+                      title: `Take back ${one ? "1 photo" : `${n} photos`}?`,
+                      body: `The ${one ? "file" : "files"} this batch wrote in ${b.out} ${one ? "is" : "are"} removed. Any changed since ${one ? "is" : "are"} kept, and your originals are not touched.`,
+                      confirm: "Take back",
+                      danger: true,
+                    });
+                    if (!ok) return;
                     photosApi.undoBatch(b.id).then(() => {}, (e: Error) => p.onError(e.message));
                   }}
                 >

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError } from "./lib/api";
 import { Projects } from "./components/Projects";
 import { ProjectView } from "./components/ProjectView";
+import { Dialogs } from "./components/Dialogs";
 
 /** The page shown for the address: the projects, or one project. */
 function route(): { project?: string } {
@@ -59,5 +60,10 @@ export function App() {
         </div>
       </main>
     );
-  return r.project ? <ProjectView id={r.project} /> : <Projects />;
+  return (
+    <>
+      {r.project ? <ProjectView id={r.project} /> : <Projects />}
+      <Dialogs />
+    </>
+  );
 }

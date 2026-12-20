@@ -1,4 +1,8 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { ask, dialogKey, listen, type Asked } from "./ask";
 import { fit, inside, openArea, visible, zoomAt, zoomIn } from "./canvas";
 import { actionOf, lastUndoable } from "./history";
 import { readPick, sourceOf } from "./pick";
@@ -190,5 +194,47 @@ describe("photo editing", () => {
     expect(batchProgress({ ...b, running: true, done: 1 })).toBe("1 of 3");
     expect(batchOf({ ...b, files: null, failed: null } as unknown as Batch).files).toEqual([]);
     expect(batchProgress({ ...b, undone: "t", kept: ["b"] })).toBe("Taken back (1 kept: changed since)");
+  });
+});
+
+describe("dialogs", () => {
+  it("answers keys like a dialog", () => {
+    // Two controls: Cancel (0) and the confirm button (1).
+    expect(dialogKey("Escape", false, 1, 2, 0)).toEqual({ do: "cancel" });
+    expect(dialogKey("Enter", false, 1, 2, 0)).toEqual({ do: "confirm" });
+    expect(dialogKey("Enter", false, -1, 2, 0)).toEqual({ do: "confirm" });
+    expect(dialogKey("Enter", false, 0, 2, 0)).toEqual({ do: "cancel" });
+    // Tab goes round inside, either way.
+    expect(dialogKey("Tab", false, 1, 2, 0)).toEqual({ do: "focus", at: 0 });
+    expect(dialogKey("Tab", true, 0, 2, 0)).toEqual({ do: "focus", at: 1 });
+    expect(dialogKey("Tab", false, -1, 2, 0)).toEqual({ do: "focus", at: 0 });
+    expect(dialogKey("Tab", true, -1, 2, 0)).toEqual({ do: "focus", at: 1 });
+    expect(dialogKey("a", false, 1, 2, 0)).toBeNull();
+  });
+  it("asks one question at a time and resolves with the answer", async () => {
+    let seen: Asked[] = [];
+    const stop = listen((q) => (seen = q));
+    const first = ask({ title: "One", confirm: "Remove", danger: true });
+    const second = ask({ title: "Two", confirm: "Take back" });
+    expect(seen.map((q) => q.title)).toEqual(["One", "Two"]);
+    seen[0].answer(true);
+    expect(await first).toBe(true);
+    expect(seen.map((q) => q.title)).toEqual(["Two"]);
+    seen[0].answer(false);
+    expect(await second).toBe(false);
+    expect(seen).toEqual([]);
+    stop();
+  });
+  it("leaves no native alert, confirm or prompt in the interface", () => {
+    const dir = fileURLToPath(new URL("..", import.meta.url));
+    const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) => /\.tsx?$/.test(f) && !f.endsWith(".test.ts"));
+    expect(files.length).toBeGreaterThan(10);
+    const native = /(^|[^\w.]|window\.|globalThis\.)(alert|confirm|prompt)\s*\(/;
+    const found = files.filter((f) =>
+      readFileSync(join(dir, f), "utf8")
+        .split("\n")
+        .some((l) => native.test(l) && !/^\s*(\/\/|\*)/.test(l)),
+    );
+    expect(found).toEqual([]);
   });
 });

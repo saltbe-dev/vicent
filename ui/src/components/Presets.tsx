@@ -1,3 +1,4 @@
+import { ask } from "../lib/ask";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, ImagePlus, Loader2, Search, Sparkles, Square, Trash2, Upload, Wand2, X } from "lucide-react";
 import { listen } from "../lib/api";
@@ -394,8 +395,9 @@ function PresetCard(p: { p: Preset; sample: string; open: boolean; onOpen: () =>
             className="btn btn-ghost btn-icon"
             aria-label={`Remove ${pr.name}`}
             title="Remove from the library (your file stays)"
-            onClick={() => {
-              if (confirm(`Remove “${pr.name}” from the library? Your own file is not touched.`)) presetsApi.remove(pr.id).catch((e: Error) => p.onError(e.message));
+            onClick={async () => {
+              if (await ask({ title: `Remove “${pr.name}”?`, body: "It leaves the library. Your own file is not touched.", confirm: "Remove", danger: true }))
+                presetsApi.remove(pr.id).catch((e: Error) => p.onError(e.message));
             }}
           >
             <Trash2 />

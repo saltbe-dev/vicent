@@ -1,3 +1,4 @@
+import { ask } from "../lib/ask";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Download, Frame as FrameIcon, History as HistoryIcon, MessageSquare, Minus, MousePointer2, Plus, Shapes, Undo2, X } from "lucide-react";
 import { api, listen, type DevStatus, type Frame, type HistoryEntry, type Message, type ProjectView as PV, type RunInfo, type Token, type Component } from "../lib/api";
@@ -207,8 +208,10 @@ export function ProjectView({ id }: { id: string }) {
       const el = frameEls.get(fid);
       if (el) el.src = pv.preview + f.path;
     } else if (a === "tab") window.open(pv.preview + f.path, "_blank", "noopener");
-    else if (confirm(`Remove the frame “${f.name}” from the canvas? Its page stays in the code, and you can undo this.`))
-      api.removeFrame(id, fid).catch(fail);
+    else
+      void ask({ title: `Remove “${f.name}”?`, body: "The frame leaves the canvas. Its page stays in the code, and you can undo this.", confirm: "Remove", danger: true }).then((yes) => {
+        if (yes) api.removeFrame(id, fid).catch(fail);
+      });
   };
 
   const ready = dev.state === "running";
