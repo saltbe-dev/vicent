@@ -310,6 +310,99 @@ body {
   }
 }
 
+/* A quiet action written as words. */
+.link {
+  color: var(--t2);
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.link:hover {
+  color: var(--t1);
+}
+/* A row that holds a field, as tall as a button. */
+.field {
+  height: 2.125rem;
+  font-size: 13px;
+}
+
+/* Under the thumb: the sections of the home page as a bar of tabs. */
+@media (max-width: 767px) {
+  .nav-item {
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.2rem;
+    min-height: 3rem;
+    border-radius: 14px;
+    padding: 0.3rem 0.25rem;
+    font-size: 11px;
+  }
+  .nav-item svg {
+    width: 19px;
+    height: 19px;
+  }
+}
+
+/* Fingers: everything to press is at least 44 px, and fields are 16 px so
+   the phone does not zoom into them. */
+@media (pointer: coarse), (max-width: 640px) {
+  .btn,
+  .field {
+    height: 2.75rem;
+    padding-inline: 1rem;
+  }
+  .btn-icon,
+  .btn-small.btn-icon {
+    width: 2.75rem;
+    padding: 0;
+  }
+  .btn-small {
+    height: 2.75rem;
+  }
+  .input,
+  .field,
+  .field input {
+    font-size: 16px;
+  }
+  .input {
+    min-height: 2.75rem;
+  }
+  .seg {
+    padding: 0.7rem 0.9rem;
+  }
+  /* Small things keep their size and get a larger place to press. */
+  .crumb,
+  .swatch,
+  .chip-x,
+  .link {
+    position: relative;
+  }
+  .crumb::after,
+  .swatch::after,
+  .chip-x::after,
+  .link::after {
+    content: "";
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: max(100%, 2.75rem);
+    height: max(100%, 2.75rem);
+    transform: translate(-50%, -50%);
+  }
+}
+
+/* Less motion for those who ask for it. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 .live-dot {
   display: inline-block;
   width: 6px;

@@ -75,7 +75,77 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) getFolders(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"folders": nonNil(s.Store.Folders())})
+	s.writeFolders(w)
+}
+
+func (s *Server) writeFolders(w http.ResponseWriter) {
+	allowed := nonNil(s.Store.Folders())
+	writeJSON(w, http.StatusOK, map[string]any{"folders": allowed, "suggested": SuggestFolders(allowed)})
+}
+
+// Suggested is a folder the person could allow with one click.
+type Suggested struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+	// Exists is false for the one Vicent offers to make.
+	Exists bool `json:"exists"`
+}
+
+// ownFolder is the folder Vicent offers to make in the home folder.
+const ownFolder = "Vicent"
+
+// usual are the folders people keep work in. Only these names are looked
+// at: Vicent does not list the home folder, which it has not been allowed.
+var usual = []string{"Design", "Projects", "Documents", "Pictures", "Videos", "Movies", "Desktop"}
+
+// SuggestFolders answers Vicent's own folder (made on request) and the
+// usual folders that exist, without the ones already allowed.
+func SuggestFolders(allowed []string) []Suggested {
+	out := []Suggested{}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return out
+	}
+	if rh, err := folders.Resolve(home); err == nil {
+		home = rh
+	}
+	has := func(p string) bool {
+		for _, a := range allowed {
+			if a == p {
+				return true
+			}
+		}
+		return false
+	}
+	for _, name := range append([]string{ownFolder}, usual...) {
+		p := filepath.Join(home, name)
+		st, err := os.Stat(p)
+		exists := err == nil && st.IsDir()
+		if has(p) || (!exists && (name != ownFolder || err == nil)) {
+			continue
+		}
+		out = append(out, Suggested{Path: p, Name: name, Exists: exists})
+	}
+	return out
+}
+
+// makeOwnFolder makes Vicent's own folder in the home folder, the only one
+// Vicent makes outside an allowed folder, and only when asked.
+func makeOwnFolder(in string) error {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return errors.New("Vicent could not find your home folder. Type a folder's full path instead.")
+	}
+	if rh, err := folders.Resolve(home); err == nil {
+		home = rh
+	}
+	if filepath.Clean(in) != filepath.Join(home, ownFolder) {
+		return errors.New("Vicent only makes its own folder, " + filepath.Join(home, ownFolder) + ". Make other folders yourself, then allow them.")
+	}
+	if err := os.Mkdir(filepath.Join(home, ownFolder), 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+		return errors.New("Vicent could not make " + filepath.Join(home, ownFolder) + ". Make it yourself, then allow it.")
+	}
+	return nil
 }
 
 func nonNil(l []string) []string {
@@ -88,10 +158,18 @@ func nonNil(l []string) []string {
 func (s *Server) allowFolder(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Path string `json:"path"`
+		// Make asks for Vicent's own folder to be made first.
+		Make bool `json:"make"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		s.fail(w, err)
 		return
+	}
+	if in.Make {
+		if err := makeOwnFolder(in.Path); err != nil {
+			s.fail(w, err)
+			return
+		}
 	}
 	p, err := AllowablePath(in.Path)
 	if err != nil {
@@ -102,7 +180,7 @@ func (s *Server) allowFolder(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"folders": s.Store.Folders()})
+	s.writeFolders(w)
 }
 
 // AllowablePath checks a folder the person wants to allow: it must exist,
@@ -114,7 +192,7 @@ func AllowablePath(in string) (string, error) {
 		in = filepath.Join(home, strings.TrimPrefix(in, "~"))
 	}
 	if in == "" || !filepath.IsAbs(in) {
-		return "", errors.New("give the folder's full path")
+		return "", errors.New("Give the folder's full path, like /home/you/design.")
 	}
 	p, err := folders.Resolve(in)
 	if err != nil {
@@ -122,14 +200,14 @@ func AllowablePath(in string) (string, error) {
 	}
 	st, err := os.Stat(p)
 	if err != nil || !st.IsDir() {
-		return "", errors.New("no such folder")
+		return "", errors.New("There is no folder at " + p + ". Check the spelling, or make the folder first.")
 	}
 	home, _ := os.UserHomeDir()
 	if rh, err := folders.Resolve(home); err == nil && rh == p {
-		return "", errors.New("allow a folder inside your home folder, not all of it")
+		return "", errors.New("That is your whole home folder. Allow a folder inside it, so Vicent stays out of the rest.")
 	}
 	if filepath.Dir(p) == p {
-		return "", errors.New("allow a folder, not the whole disk")
+		return "", errors.New("That is the whole disk. Allow one folder, so Vicent stays out of the rest.")
 	}
 	return p, nil
 }
@@ -146,7 +224,7 @@ func (s *Server) removeFolder(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"folders": nonNil(s.Store.Folders())})
+	s.writeFolders(w)
 }
 
 type projectView struct {
@@ -191,7 +269,7 @@ func (s *Server) CreateProject(ctx context.Context, name, dir string) (state.Pro
 		return state.Project{}, errors.New("give the project a name (at most 80 characters)")
 	}
 	if !filepath.IsAbs(dir) {
-		return state.Project{}, errors.New("give the folder's full path")
+		return state.Project{}, errors.New("Give the folder's full path, like /home/you/design.")
 	}
 	d, err := folders.Check(s.Store.Folders(), dir)
 	if err != nil {
@@ -234,14 +312,14 @@ func (s *Server) importProject(w http.ResponseWriter, r *http.Request) {
 // writing a vicent.json with one frame when it has none.
 func (s *Server) ImportProject(ctx context.Context, dir string) (state.Project, error) {
 	if !filepath.IsAbs(dir) {
-		return state.Project{}, errors.New("give the folder's full path")
+		return state.Project{}, errors.New("Give the folder's full path, like /home/you/design.")
 	}
 	d, err := folders.Check(s.Store.Folders(), dir)
 	if err != nil {
 		return state.Project{}, err
 	}
 	if st, err := os.Stat(d); err != nil || !st.IsDir() {
-		return state.Project{}, errors.New("no such folder")
+		return state.Project{}, errors.New("There is no folder at " + d + ". Check the spelling, or make the folder first.")
 	}
 	cfg, err := project.Load(d)
 	if errors.Is(err, os.ErrNotExist) {

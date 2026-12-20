@@ -1,28 +1,76 @@
-import { Logo } from "./Logo";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Aperture, Clapperboard, FolderLock, Images, FolderOpen, LayoutGrid, Plus, Search, Trash2 } from "lucide-react";
-import { api, type ProjectInfo } from "../lib/api";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Aperture, Check, Clapperboard, FolderLock, FolderPlus, Images, FolderOpen, LayoutGrid, Plus, Search, Trash2, X } from "lucide-react";
+import { api, type ProjectInfo, type SuggestedFolder } from "../lib/api";
 import { go } from "../App";
+import { Logo } from "./Logo";
 import { Photos } from "./Photos";
 import { Presets } from "./Presets";
 import { Videos } from "./Video";
 
 type Section = "projects" | "presets" | "photos" | "videos" | "folders";
 
+const NAV: { id: Section; label: string; short: string; icon: typeof LayoutGrid }[] = [
+  { id: "projects", label: "Projects", short: "Projects", icon: LayoutGrid },
+  { id: "presets", label: "Presets", short: "Presets", icon: Aperture },
+  { id: "photos", label: "Photos", short: "Photos", icon: Images },
+  { id: "videos", label: "Videos", short: "Videos", icon: Clapperboard },
+  { id: "folders", label: "Allowed folders", short: "Folders", icon: FolderLock },
+];
+
+/** Runs one thing the person asked for, and keeps its error next to where they asked. */
+function useAct(after: () => void) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const run = async (f: () => Promise<unknown>) => {
+    setBusy(true);
+    setError("");
+    try {
+      await f();
+      after();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, error, run };
+}
+
+function Problem({ id, children }: { id?: string; children: string }) {
+  if (!children) return null;
+  return (
+    <p id={id} role="alert" className="text-[12.5px] text-[var(--danger)]">
+      {children}
+    </p>
+  );
+}
+
 /** The projects, the photo presets, the allowed folders, and making a project. */
 export function Projects() {
   const [section, setSection] = useState<Section>("projects");
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const [folders, setFolders] = useState<string[]>([]);
+  const [suggested, setSuggested] = useState<SuggestedFolder[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
   const search = useRef<HTMLInputElement>(null);
 
   const load = useCallback(() => {
-    api.projects().then((r) => setProjects(r.projects), (e: Error) => setError(e.message));
-    api.folders().then((r) => setFolders(r.folders), (e: Error) => setError(e.message));
+    Promise.all([api.projects(), api.folders()]).then(
+      ([p, f]) => {
+        setProjects(p.projects);
+        setFolders(f.folders);
+        setSuggested(f.suggested ?? []);
+        setError("");
+        setLoaded(true);
+      },
+      (e: Error) => {
+        setError(`Vicent could not load your projects (${e.message}).`);
+        setLoaded(true);
+      },
+    );
   }, []);
   useEffect(load, [load]);
 
@@ -39,115 +87,123 @@ export function Projects() {
     return () => window.removeEventListener("keydown", on);
   }, []);
 
-  const act = async (f: () => Promise<unknown>) => {
-    setBusy(true);
-    setError("");
-    try {
-      await f();
-      load();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const q = query.trim().toLowerCase();
   const shown = projects.filter((p) => !q || p.name.toLowerCase().includes(q) || p.dir.toLowerCase().includes(q));
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 
+  const first = projects.length === 0;
+
   return (
     <div className="flex h-full flex-col md:flex-row">
-      <aside className="flex shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-[var(--line)] px-3 py-2 md:w-60 md:flex-col md:items-stretch md:gap-1 md:border-r md:border-b-0 md:px-4 md:py-5">
-        <div className="mr-3 flex items-center gap-2 md:mr-0 md:mb-6 md:px-2">
+      {/* On a phone: the logo on top, the sections in a bar under the thumb. */}
+      <header className="flex shrink-0 items-center border-b border-[var(--line)] px-4 py-2.5 md:hidden">
+        <Logo words />
+      </header>
+      <nav
+        aria-label="Sections"
+        className="order-last grid shrink-0 grid-cols-5 gap-1 border-t border-[var(--line)] bg-[var(--bg)] px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] md:order-none md:flex md:w-60 md:flex-col md:items-stretch md:border-t-0 md:border-r md:px-4 md:py-5"
+      >
+        <div className="mb-6 hidden px-2 md:block">
           <Logo words />
         </div>
-        <button type="button" className="nav-item" aria-current={section === "projects"} onClick={() => setSection("projects")}>
-          <LayoutGrid /> Projects
-        </button>
-        <button type="button" className="nav-item" aria-current={section === "presets"} onClick={() => setSection("presets")}>
-          <Aperture /> Presets
-        </button>
-        <button type="button" className="nav-item" aria-current={section === "photos"} onClick={() => setSection("photos")}>
-          <Images /> Photos
-        </button>
-        <button type="button" className="nav-item" aria-current={section === "videos"} onClick={() => setSection("videos")}>
-          <Clapperboard /> Videos
-        </button>
-        <button type="button" className="nav-item" aria-current={section === "folders"} onClick={() => setSection("folders")}>
-          <FolderLock /> Allowed folders
-        </button>
-      </aside>
+        {NAV.map((n) => (
+          <button key={n.id} type="button" className="nav-item" aria-current={section === n.id} onClick={() => setSection(n.id)}>
+            <n.icon />
+            <span className="md:hidden">{n.short}</span>
+            <span className="hidden md:inline">{n.label}</span>
+          </button>
+        ))}
+      </nav>
 
       <main className="min-h-0 flex-1 overflow-y-auto">
         <div className={`mx-auto ${section === "videos" ? "max-w-7xl" : section === "photos" ? "max-w-6xl" : "max-w-5xl"} px-4 py-6 sm:px-8 sm:py-10`}>
           {error && (
-            <p className="card mb-6 border-[var(--danger)]/40 px-4 py-3 text-[13px] text-[var(--danger)]" role="alert">
-              {error}
-            </p>
+            <div className="card mb-6 flex flex-wrap items-center gap-3 border-[var(--danger)]/40 px-4 py-3 text-[13px]" role="alert">
+              <p className="mr-auto text-[var(--danger)]">{error}</p>
+              <button type="button" className="btn" onClick={load}>
+                Try again
+              </button>
+            </div>
           )}
           {section === "projects" ? (
-            <>
-              <header className="mb-8 flex flex-wrap items-center gap-3">
-                <div className="mr-auto">
-                  <h1 className="text-xl font-semibold">Projects</h1>
-                  <p className="mt-1 text-[13px] text-[var(--t2)]">Design by talking and pointing. Every frame is your app, running.</p>
-                </div>
-                <label className="flex h-[2.125rem] w-full items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--panel)] px-3.5 sm:w-64">
-                  <Search className="size-[15px] shrink-0 text-[var(--t3)]" strokeWidth={1.6} />
-                  <input
-                    ref={search}
-                    className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-[var(--t3)]"
-                    placeholder="Search projects"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") setQuery("");
-                      if (e.key === "Enter" && shown[0]?.allowed) go(`/p/${shown[0].id}`);
-                    }}
-                  />
-                  <kbd className="rounded-md border font-sans border-[var(--line)] px-1.5 text-[11px] text-[var(--t3)]">{mac ? "⌘K" : "Ctrl K"}</kbd>
-                </label>
-                <button type="button" className="btn btn-primary" onClick={() => setCreating((c) => !c)}>
-                  <Plus /> New project
-                </button>
-              </header>
+            !loaded ? (
+              <p className="text-[13px] text-[var(--t2)]" role="status">
+                Loading your projects…
+              </p>
+            ) : first && !error ? (
+              <Welcome folders={folders} suggested={suggested} load={load} />
+            ) : (
+              <>
+                <header className="mb-8 flex flex-wrap items-center gap-3">
+                  <div className="mr-auto">
+                    <h1 className="text-xl font-semibold">Projects</h1>
+                    <p className="mt-1 text-[13px] text-[var(--t2)]">Design by talking and pointing. Every frame is your app, running.</p>
+                  </div>
+                  <label className="field flex w-full items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--panel)] px-3.5 focus-within:border-[var(--blue)] sm:w-64">
+                    <Search className="size-[15px] shrink-0 text-[var(--t3)]" strokeWidth={1.6} />
+                    <input
+                      ref={search}
+                      className="quiet min-w-0 flex-1 self-stretch bg-transparent outline-none placeholder:text-[var(--t3)]"
+                      placeholder="Search projects"
+                      aria-label="Search projects"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") setQuery("");
+                        if (e.key === "Enter" && shown[0]?.allowed) go(`/p/${shown[0].id}`);
+                      }}
+                    />
+                    <kbd className="hidden rounded-md border border-[var(--line)] px-1.5 font-sans text-[11px] text-[var(--t3)] sm:block">{mac ? "⌘K" : "Ctrl K"}</kbd>
+                  </label>
+                  <button type="button" className="btn btn-primary" aria-expanded={creating} onClick={() => setCreating(true)}>
+                    <Plus /> New project
+                  </button>
+                </header>
 
-              {creating && <NewProject folders={folders} busy={busy} act={act} onFolders={() => setSection("folders")} />}
-
-              {projects.length === 0 ? (
-                <div className="card grid place-items-center px-6 py-16 text-center">
-                  <p className="mb-1 font-semibold">No projects yet</p>
-                  <p className="text-[13px] text-[var(--t2)]">Make one: a React app with a phone frame, ready to design.</p>
-                </div>
-              ) : shown.length === 0 ? (
-                <p className="text-[13px] text-[var(--t2)]">No project matches “{query}”.</p>
-              ) : (
-                <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {shown.map((p) => (
-                    <li key={p.id}>
-                      <button
-                        type="button"
-                        disabled={!p.allowed}
-                        className="card flex h-full w-full flex-col items-start gap-3 p-5 text-left transition-colors hover:border-[var(--line-2)] hover:bg-[var(--panel-2)] disabled:opacity-60"
-                        onClick={() => go(`/p/${p.id}`)}
-                      >
-                        <span className="grid size-9 place-items-center rounded-xl border border-[var(--line)] bg-[var(--panel-2)]">
-                          <FolderOpen className="size-4 text-[var(--t2)]" strokeWidth={1.6} />
-                        </span>
-                        <span className="text-[14px] font-semibold">{p.name}</span>
-                        <span className="w-full truncate font-mono text-[11.5px] text-[var(--t3)]">{p.dir}</span>
-                        {p.allowed ? (
-                          <span className="chip">Created {new Date(p.created).toLocaleDateString()}</span>
-                        ) : (
-                          <span className="chip chip-orange">Folder not allowed</span>
-                        )}
+                {creating && (
+                  <section className="card mb-8 p-5" aria-label="New project">
+                    <div className="mb-4 flex items-center">
+                      <h2 className="mr-auto text-[14px] font-semibold">New project</h2>
+                      <button type="button" className="btn btn-ghost btn-icon -my-1 -mr-2" aria-label="Close" onClick={() => setCreating(false)}>
+                        <X />
                       </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </>
+                    </div>
+                    <NewProject folders={folders} load={load} onFolders={() => setSection("folders")} onClose={() => setCreating(false)} />
+                  </section>
+                )}
+
+                {shown.length === 0 ? (
+                  <p className="text-[13px] text-[var(--t2)]" role="status">
+                    No project matches “{query}”.
+                  </p>
+                ) : (
+                  <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {shown.map((p) => (
+                      <li key={p.id}>
+                        <button
+                          type="button"
+                          disabled={!p.allowed}
+                          title={p.allowed ? undefined : "Its folder is no longer allowed. Allow it again in Allowed folders."}
+                          className="card flex h-full w-full flex-col items-start gap-3 p-5 text-left transition-colors hover:border-[var(--line-2)] hover:bg-[var(--panel-2)] disabled:opacity-60"
+                          onClick={() => go(`/p/${p.id}`)}
+                        >
+                          <span className="grid size-9 place-items-center rounded-xl border border-[var(--line)] bg-[var(--panel-2)]">
+                            <FolderOpen className="size-4 text-[var(--t2)]" strokeWidth={1.6} />
+                          </span>
+                          <span className="text-[14px] font-semibold">{p.name}</span>
+                          <span className="w-full truncate font-mono text-[11.5px] text-[var(--t3)]">{p.dir}</span>
+                          {p.allowed ? (
+                            <span className="chip">Created {new Date(p.created).toLocaleDateString()}</span>
+                          ) : (
+                            <span className="chip chip-orange">Folder not allowed</span>
+                          )}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )
           ) : section === "presets" ? (
             <Presets />
           ) : section === "photos" ? (
@@ -155,7 +211,7 @@ export function Projects() {
           ) : section === "videos" ? (
             <Videos />
           ) : (
-            <Folders folders={folders} busy={busy} act={act} />
+            <Folders folders={folders} suggested={suggested} load={load} />
           )}
         </div>
       </main>
@@ -163,17 +219,127 @@ export function Projects() {
   );
 }
 
-function NewProject(p: { folders: string[]; busy: boolean; act: (f: () => Promise<unknown>) => Promise<void>; onFolders: () => void }) {
+/** The first open: two steps, each with one clear thing to do. */
+function Welcome(p: { folders: string[]; suggested: SuggestedFolder[]; load: () => void }) {
+  const has = p.folders.length > 0;
+  return (
+    <div className="mx-auto max-w-xl">
+      <header className="mb-8">
+        <h1 className="text-2xl font-semibold tracking-[-0.01em]">Welcome to Vicent</h1>
+        <p className="mt-1.5 text-[14px] text-[var(--t2)]">Design an app by talking and pointing. Two steps and you are in.</p>
+      </header>
+      <ol className="space-y-3">
+        <li className="card p-5" aria-current={has ? undefined : "step"}>
+          <Step n={1} done={has} title="Choose where your work lives" />
+          {has ? (
+            <p className="mt-2 pl-9 font-mono text-[12px] break-all text-[var(--t2)]">{p.folders.join(", ")}</p>
+          ) : (
+            <div className="mt-2 space-y-4 pl-0 sm:pl-9">
+              <p className="text-[13px] text-[var(--t2)]">Vicent and its agent read and write only inside the folders you allow. Nothing else on your computer is touched.</p>
+              <AllowFolder suggested={p.suggested} load={p.load} first />
+            </div>
+          )}
+        </li>
+        <li className={`card p-5 ${has ? "" : "opacity-55"}`} aria-current={has ? "step" : undefined}>
+          <Step n={2} done={false} title="Create your first project" />
+          {has ? (
+            <div className="mt-3 sm:pl-9">
+              <NewProject folders={p.folders} load={p.load} first />
+            </div>
+          ) : (
+            <p className="mt-1 pl-9 text-[13px] text-[var(--t2)]">A React app with a phone frame, ready for your first request.</p>
+          )}
+        </li>
+      </ol>
+    </div>
+  );
+}
+
+function Step({ n, done, title }: { n: number; done: boolean; title: string }) {
+  return (
+    <h2 className="flex items-center gap-3 text-[15px] font-semibold">
+      <span className={`grid size-6 shrink-0 place-items-center rounded-full text-[12px] ${done ? "bg-[var(--green)] text-black" : "border border-[var(--line-2)] text-[var(--t2)]"}`}>
+        {done ? <Check className="size-3.5" strokeWidth={2.5} aria-label="Done" /> : n}
+      </span>
+      {title}
+    </h2>
+  );
+}
+
+/** Allowing a folder: one click for Vicent's own or a usual one, or a path typed in. */
+function AllowFolder(p: { suggested: SuggestedFolder[]; load: () => void; first?: boolean }) {
+  const [folder, setFolder] = useState("");
+  const { busy, error, run } = useAct(p.load);
+  const problem = useId();
+  const own = p.suggested.find((s) => !s.exists);
+  const usual = p.suggested.filter((s) => s.exists);
+  return (
+    <div className="space-y-3">
+      {own && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <button type="button" className={`btn ${p.first ? "btn-primary" : ""}`} disabled={busy} onClick={() => void run(() => api.allowFolder(own.path, true))}>
+            <FolderPlus /> Make a Vicent folder
+          </button>
+          <span className="font-mono text-[11.5px] break-all text-[var(--t3)]">{own.path}</span>
+        </div>
+      )}
+      {usual.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[12.5px] text-[var(--t2)]">{own ? "Or use" : "Use"} one you have:</span>
+          {usual.map((s) => (
+            <button key={s.path} type="button" className="btn" title={s.path} disabled={busy} onClick={() => void run(() => api.allowFolder(s.path))}>
+              {s.name}
+            </button>
+          ))}
+        </div>
+      )}
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(async () => {
+            await api.allowFolder(folder.trim());
+            setFolder("");
+          });
+        }}
+      >
+        <input
+          className="input"
+          placeholder={p.suggested.length ? "Or type a full path" : "A folder's full path, like /home/you/design"}
+          aria-label="A folder's full path"
+          aria-invalid={!!error}
+          aria-describedby={error ? problem : undefined}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          value={folder}
+          onChange={(e) => setFolder(e.target.value)}
+        />
+        <button className="btn" disabled={busy || !folder.trim()}>
+          <Plus /> Allow
+        </button>
+      </form>
+      <Problem id={problem}>{error}</Problem>
+    </div>
+  );
+}
+
+function NewProject(p: { folders: string[]; load: () => void; onFolders?: () => void; onClose?: () => void; first?: boolean }) {
   const [name, setName] = useState("");
   const [parent, setParent] = useState(p.folders[0] ?? "");
   const [existing, setExisting] = useState("");
+  const [opening, setOpening] = useState(false);
+  const make = useAct(p.load);
+  const open = useAct(p.load);
+  const ids = { name: useId(), folder: useId(), existing: useId(), made: useId(), opened: useId() };
   const slug = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
+  const into = p.folders.includes(parent) ? parent : (p.folders[0] ?? "");
   if (p.folders.length === 0)
     return (
-      <div className="card mb-8 flex flex-wrap items-center gap-3 p-5">
+      <div className="flex flex-wrap items-center gap-3">
         <p className="mr-auto text-[13px] text-[var(--t2)]">Allow a folder first: Vicent only reads and writes in folders you allow.</p>
         <button type="button" className="btn" onClick={p.onFolders}>
           <FolderLock /> Allowed folders
@@ -181,90 +347,143 @@ function NewProject(p: { folders: string[]; busy: boolean; act: (f: () => Promis
       </div>
     );
   return (
-    <section className="card mb-8 space-y-5 p-5">
+    <div
+      className="space-y-4"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && p.onClose) p.onClose();
+      }}
+    >
       <form
-        className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]"
+        className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end"
         onSubmit={(e) => {
           e.preventDefault();
           if (!slug) return;
-          void p.act(async () => {
-            const made = await api.newProject(name.trim(), `${parent || p.folders[0]}/${slug}`);
+          void make.run(async () => {
+            const made = await api.newProject(name.trim(), `${into}/${slug}`);
             go(`/p/${made.id}`);
           });
         }}
       >
-        <input autoFocus className="input" placeholder="Name (Todo app)" value={name} onChange={(e) => setName(e.target.value)} />
-        <select className="input" value={parent} onChange={(e) => setParent(e.target.value)} aria-label="Folder">
-          {p.folders.map((f) => (
-            <option key={f} value={f}>
-              {f}
-            </option>
-          ))}
-        </select>
-        <button className="btn btn-primary justify-center" disabled={p.busy || !slug}>
-          Create
+        <div className={`grid gap-3 ${p.folders.length > 1 ? "sm:grid-cols-2" : ""}`}>
+          <div>
+            <label htmlFor={ids.name} className="mb-1.5 block text-[12.5px] text-[var(--t2)]">
+              What are you making?
+            </label>
+            <input
+              id={ids.name}
+              autoFocus
+              className="input"
+              placeholder="Todo app"
+              aria-invalid={!!make.error}
+              aria-describedby={make.error ? ids.made : undefined}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </div>
+          {p.folders.length > 1 && (
+            <div>
+              <label htmlFor={ids.folder} className="mb-1.5 block text-[12.5px] text-[var(--t2)]">
+                In which folder?
+              </label>
+              <select id={ids.folder} className="input" value={into} onChange={(e) => setParent(e.target.value)}>
+                {p.folders.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+        <button className="btn btn-primary justify-center" disabled={make.busy || !slug}>
+          {make.busy ? "Creating…" : "Create project"}
         </button>
-        {slug && (
-          <p className="text-[12px] text-[var(--t3)] sm:col-span-3">
-            In <span className="font-mono">{`${parent || p.folders[0]}/${slug}`}</span>: a React app with one phone frame.
+        <div className="space-y-1 sm:col-span-2">
+          <Problem id={ids.made}>{make.error}</Problem>
+          <p className="text-[12px] text-[var(--t3)]">
+            {slug ? (
+              <>
+                A React app with one phone frame, in <span className="font-mono break-all">{`${into}/${slug}`}</span>
+              </>
+            ) : (
+              "Vicent makes a React app with one phone frame. You change it by asking."
+            )}
           </p>
-        )}
+        </div>
       </form>
-      <form
-        className="flex gap-2 border-t border-[var(--line)] pt-5"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void p.act(async () => {
-            const made = await api.importProject(existing.trim());
-            go(`/p/${made.id}`);
-          });
-        }}
-      >
-        <input className="input" placeholder="Or open an existing web project: /full/path" value={existing} onChange={(e) => setExisting(e.target.value)} />
-        <button className="btn" disabled={p.busy || !existing.trim()}>
-          Open
+      {opening ? (
+        <form
+          className="space-y-2 border-t border-[var(--line)] pt-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void open.run(async () => {
+              const made = await api.importProject(existing.trim());
+              go(`/p/${made.id}`);
+            });
+          }}
+        >
+          <label htmlFor={ids.existing} className="block text-[12.5px] text-[var(--t2)]">
+            The project's folder (inside an allowed folder)
+          </label>
+          <div className="flex gap-2">
+            <input
+              id={ids.existing}
+              autoFocus
+              className="input"
+              placeholder={`${into}/my-app`}
+              aria-invalid={!!open.error}
+              aria-describedby={open.error ? ids.opened : undefined}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              value={existing}
+              onChange={(e) => setExisting(e.target.value)}
+            />
+            <button className="btn" disabled={open.busy || !existing.trim()}>
+              {open.busy ? "Opening…" : "Open"}
+            </button>
+          </div>
+          <Problem id={ids.opened}>{open.error}</Problem>
+        </form>
+      ) : (
+        <button type="button" className="link text-[12.5px]" onClick={() => setOpening(true)}>
+          I already have a web project
         </button>
-      </form>
-    </section>
+      )}
+    </div>
   );
 }
 
-function Folders(p: { folders: string[]; busy: boolean; act: (f: () => Promise<unknown>) => Promise<void> }) {
-  const [folder, setFolder] = useState("");
+function Folders(p: { folders: string[]; suggested: SuggestedFolder[]; load: () => void }) {
+  const remove = useAct(p.load);
   return (
     <>
       <header className="mb-8">
         <h1 className="text-xl font-semibold">Allowed folders</h1>
-        <p className="mt-1 text-[13px] text-[var(--t2)]">Vicent and its agent read and write only inside these.</p>
+        <p className="mt-1 text-[13px] text-[var(--t2)]">Vicent and its agent read and write only inside these. Nothing else on your computer is touched.</p>
       </header>
       <section className="card p-2">
-        {p.folders.length === 0 && <p className="px-3 py-4 text-[13px] text-[var(--t2)]">None yet.</p>}
-        <ul>
-          {p.folders.map((f) => (
-            <li key={f} className="flex items-center gap-3 rounded-xl px-3 py-2.5 hover:bg-[var(--panel-2)]">
-              <FolderLock className="size-4 shrink-0 text-[var(--t3)]" strokeWidth={1.6} />
-              <code className="min-w-0 flex-1 truncate text-[12.5px]">{f}</code>
-              <button type="button" className="btn btn-ghost btn-icon" aria-label={`Remove ${f}`} disabled={p.busy} onClick={() => void p.act(() => api.removeFolder(f))}>
-                <Trash2 />
-              </button>
-            </li>
-          ))}
-        </ul>
-        <form
-          className="flex gap-2 border-t border-[var(--line)] p-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void p.act(async () => {
-              await api.allowFolder(folder.trim());
-              setFolder("");
-            });
-          }}
-        >
-          <input className="input" placeholder="/home/you/design" value={folder} onChange={(e) => setFolder(e.target.value)} />
-          <button className="btn" disabled={p.busy || !folder.trim()}>
-            <Plus /> Allow
-          </button>
-        </form>
+        {p.folders.length === 0 ? (
+          <p className="px-3 py-4 text-[13px] text-[var(--t2)]">No folder is allowed yet, so Vicent cannot open or make anything. Allow one below.</p>
+        ) : (
+          <ul>
+            {p.folders.map((f) => (
+              <li key={f} className="flex items-center gap-3 rounded-xl py-1.5 pr-1.5 pl-3 hover:bg-[var(--panel-2)]">
+                <FolderLock className="size-4 shrink-0 text-[var(--t3)]" strokeWidth={1.6} />
+                <code className="min-w-0 flex-1 truncate text-[12.5px]">{f}</code>
+                <button type="button" className="btn btn-ghost btn-icon" aria-label={`Stop allowing ${f}`} title="Stop allowing (the folder and its files stay)" disabled={remove.busy} onClick={() => void remove.run(() => api.removeFolder(f))}>
+                  <Trash2 />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="px-3">
+          <Problem>{remove.error}</Problem>
+        </div>
+        <div className="border-t border-[var(--line)] p-3">
+          <AllowFolder suggested={p.suggested} load={p.load} />
+        </div>
       </section>
     </>
   );

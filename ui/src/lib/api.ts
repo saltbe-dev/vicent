@@ -86,6 +86,18 @@ export class ApiError extends Error {
   }
 }
 
+/** A folder to allow with one click: Vicent's own (made on request) or a usual one that exists. */
+export interface SuggestedFolder {
+  path: string;
+  name: string;
+  exists: boolean;
+}
+
+export interface Folders {
+  folders: string[];
+  suggested?: SuggestedFolder[];
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
@@ -110,9 +122,10 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 export const api = {
   signIn: (token: string) => call<{ ok: boolean }>("POST", "/api/auth", { token }),
   me: () => call<{ ok: boolean }>("GET", "/api/me"),
-  folders: () => call<{ folders: string[] }>("GET", "/api/folders"),
-  allowFolder: (path: string) => call<{ folders: string[] }>("POST", "/api/folders", { path }),
-  removeFolder: (path: string) => call<{ folders: string[] }>("DELETE", "/api/folders", { path }),
+  folders: () => call<Folders>("GET", "/api/folders"),
+  /** make: the folder is Vicent's own, to be made first. */
+  allowFolder: (path: string, make = false) => call<Folders>("POST", "/api/folders", { path, make }),
+  removeFolder: (path: string) => call<Folders>("DELETE", "/api/folders", { path }),
   projects: () => call<{ projects: ProjectInfo[] }>("GET", "/api/projects"),
   newProject: (name: string, dir: string) => call<ProjectInfo>("POST", "/api/projects", { name, dir }),
   importProject: (dir: string) => call<ProjectInfo>("POST", "/api/projects/import", { dir }),

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -419,6 +420,51 @@ func TestFolderRule(t *testing.T) {
 	}
 	if c := e.do("POST", "/api/folders", map[string]string{"path": "/"}, nil); c != 400 {
 		t.Errorf("allowing /: %d", c)
+	}
+}
+
+func TestSuggestedFolders(t *testing.T) {
+	e := newEnv(t)
+	home := t.TempDir()
+	home, _ = filepath.EvalSymlinks(home)
+	t.Setenv("HOME", home)
+	os.Mkdir(filepath.Join(home, "Pictures"), 0o755)
+	os.Mkdir(filepath.Join(home, "secret"), 0o755)
+	type reply struct {
+		Folders   []string        `json:"folders"`
+		Suggested []api.Suggested `json:"suggested"`
+	}
+	var r reply
+	e.do("GET", "/api/folders", nil, &r)
+	// Vicent's own folder (to be made) and the usual ones that exist: the
+	// home folder is not listed, so "secret" is never named.
+	want := []api.Suggested{{Path: filepath.Join(home, "Vicent"), Name: "Vicent"}, {Path: filepath.Join(home, "Pictures"), Name: "Pictures", Exists: true}}
+	if !reflect.DeepEqual(r.Suggested, want) {
+		t.Fatalf("suggested %+v, want %+v", r.Suggested, want)
+	}
+	// Only its own folder is made.
+	if c := e.do("POST", "/api/folders", map[string]any{"path": filepath.Join(home, "Other"), "make": true}, nil); c != 400 {
+		t.Errorf("making another folder: %d", c)
+	}
+	if _, err := os.Stat(filepath.Join(home, "Other")); err == nil {
+		t.Error("another folder was made")
+	}
+	r = reply{}
+	if c := e.do("POST", "/api/folders", map[string]any{"path": filepath.Join(home, "Vicent"), "make": true}, &r); c != 200 {
+		t.Fatalf("making Vicent's folder: %d", c)
+	}
+	if st, err := os.Stat(filepath.Join(home, "Vicent")); err != nil || !st.IsDir() {
+		t.Fatal("Vicent's folder was not made")
+	}
+	if len(r.Folders) != 1 || r.Folders[0] != filepath.Join(home, "Vicent") || len(r.Suggested) != 1 || r.Suggested[0].Name != "Pictures" {
+		t.Errorf("after allowing: %+v", r)
+	}
+	// A folder that is not there says so in words a person can act on.
+	var fail struct {
+		Error string `json:"error"`
+	}
+	if c := e.do("POST", "/api/folders", map[string]string{"path": filepath.Join(home, "nope")}, &fail); c != 400 || !strings.Contains(fail.Error, "There is no folder at") {
+		t.Errorf("missing folder: %d %q", c, fail.Error)
 	}
 }
 
