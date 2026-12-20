@@ -1326,6 +1326,16 @@
     }
   }
 
+  // Whether the person asked their system for less motion: neighbours then
+  // step aside at once instead of sliding.
+  function calm() {
+    try {
+      return !!window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function shift(el, x, y, instant) {
     var s = lay.shifts.get(el);
     if (!s) {
@@ -1338,7 +1348,7 @@
     var a = animate(
       el,
       [{ transform: "translate(" + s.x + "px," + s.y + "px)" }, { transform: "translate(" + x + "px," + y + "px)" }],
-      { duration: instant ? 0 : 160, easing: EASE, fill: "forwards", composite: "add" },
+      { duration: instant || calm() ? 0 : 160, easing: EASE, fill: "forwards", composite: "add" },
     );
     if (s.anim) cancel(s.anim);
     s.anim = a;

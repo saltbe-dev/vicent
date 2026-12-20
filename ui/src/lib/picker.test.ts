@@ -18,6 +18,8 @@ interface Page {
   last(kind?: string): Msg;
   moves: Map<Element, string>;
   cancelled: number;
+  /** How long each slide took, in ms. */
+  took: number[];
 }
 
 /** A layout for jsdom, which has none: data-r="x,y,w,h", else a small box. */
@@ -41,6 +43,7 @@ function boot(html: string): Page {
     },
     moves: new Map(),
     cancelled: 0,
+    took: [],
   };
   const parent = { postMessage: (m: { vicentPick: Msg }) => page.sent.push(m.vicentPick) };
   const onMessage: ((e: unknown) => void)[] = [];
@@ -49,9 +52,12 @@ function boot(html: string): Page {
     return rectOf(this) as DOMRect;
   };
   // What a neighbour is slid by, as the selector animates it.
-  (Element.prototype as any).animate = function (frames: Record<string, string>[]) {
+  (Element.prototype as any).animate = function (frames: Record<string, string>[], opts: { duration: number }) {
     const to = frames[frames.length - 1];
-    if (to.transform) page.moves.set(this, to.transform);
+    if (to.transform) {
+      page.moves.set(this, to.transform);
+      page.took.push(opts.duration);
+    }
     return { cancel: () => page.cancelled++ };
   };
   document.elementFromPoint = (x: number, y: number) => {
@@ -270,6 +276,29 @@ describe("a move", () => {
     p.cmd({ cmd: "clear" });
     expect(p.cancelled).toBeGreaterThan(0);
     await frame();
+  });
+
+  it("makes room at once for a person who asked for less motion", () => {
+    const calm = (on: boolean) => ((window as any).matchMedia = () => ({ matches: on }));
+    try {
+      calm(false);
+      let p = boot(html);
+      pointer("pointerdown", 20, 90);
+      pointer("pointermove", 20, 70);
+      pointer("pointermove", 20, 8);
+      expect(p.took.some((ms) => ms > 0)).toBe(true);
+      pointer("pointerup", 20, 8);
+      calm(true);
+      p = boot(html);
+      pointer("pointerdown", 20, 90);
+      pointer("pointermove", 20, 70);
+      pointer("pointermove", 20, 8);
+      expect(p.moves.get($("#one")!)).toBe("translate(0px,40px)");
+      expect(p.took.every((ms) => ms === 0)).toBe(true);
+      pointer("pointerup", 20, 8);
+    } finally {
+      delete (window as any).matchMedia;
+    }
   });
 
   it("moves along a row, and to the end", () => {

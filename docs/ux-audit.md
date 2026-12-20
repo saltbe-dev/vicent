@@ -44,7 +44,7 @@ pass before Phase 6 ships; see the last section.
 
 | # | Where | What was wrong | Status |
 | - | ----- | -------------- | ------ |
-| 19 | Motion | Nothing honoured "reduce motion". | **Fixed** in the UI. **Later**: the slide of neighbours while dragging in Select (it runs inside the frame's page). |
+| 19 | Motion | Nothing honoured "reduce motion". | **Fixed**, in the UI and in Select (neighbours step aside at once instead of sliding). |
 | 20 | Screen readers | Icon buttons without names (Export and Undo on a phone, the canvas toggle); status changes not announced. | **Fixed** where found. **Later**: a full pass with a real screen reader; the canvas' frames are still only reachable by pointer. |
 | 21 | Contrast | Text passes AA (`--t2` 7.9:1, `--t3` 5.4:1 on panels). The waiting step of the welcome was dimmed below it. | **Fixed**. |
 | 22 | Brand | A letter "V" on a gradient; no icon in the tab or the dock. | **Fixed**: the cube (see [docs/brand](brand/README.md)); the final choice is the owner's. |
