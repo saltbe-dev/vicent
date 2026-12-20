@@ -69,3 +69,14 @@ export function dialogKey(
   }
   return null;
 }
+
+/** Where Tab goes among `count` controls from `at` (-1: outside them) so
+ * that focus never leaves a window: only at its ends does it wrap, and
+ * between them the browser moves it (null). */
+export function tabWraps(at: number, count: number, shift: boolean): number | null {
+  if (count === 0) return null;
+  if (at < 0) return shift ? count - 1 : 0;
+  if (shift && at === 0) return count - 1;
+  if (!shift && at === count - 1) return 0;
+  return null;
+}

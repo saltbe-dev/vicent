@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { ask, dialogKey, listen, type Asked } from "./ask";
+import { ask, dialogKey, listen, tabWraps, type Asked } from "./ask";
 import { captionAt, captionStyle, clock, cropBox, cutAt, defaultExportDir, editedLength, exportLabel, kept, outTime, skipTo, waveform, withCut, withRestored, type VideoExport } from "./video";
 import { fit, inside, openArea, visible, zoomAt, zoomIn } from "./canvas";
 import { actionOf, lastUndoable } from "./history";
@@ -389,5 +389,18 @@ describe("video", () => {
     expect(defaultExportDir("/Users/a/Movies/x.mov")).toBe("/Users/a/Movies/Vicent");
     expect(exportLabel({ running: true, progress: 0.42 } as VideoExport)).toBe("42%");
     expect(exportLabel({ running: false, progress: 1, undone: "x", kept: true } as VideoExport)).toBe("Kept: changed since");
+  });
+});
+
+describe("a window keeps the focus", () => {
+  it("wraps Tab at its ends and leaves the middle to the browser", () => {
+    expect(tabWraps(2, 3, false)).toBe(0);
+    expect(tabWraps(0, 3, true)).toBe(2);
+    expect(tabWraps(1, 3, false)).toBeNull();
+    expect(tabWraps(1, 3, true)).toBeNull();
+    // Focus on the window itself, or lost: to the first, or the last going back.
+    expect(tabWraps(-1, 3, false)).toBe(0);
+    expect(tabWraps(-1, 3, true)).toBe(2);
+    expect(tabWraps(-1, 0, false)).toBeNull();
   });
 });

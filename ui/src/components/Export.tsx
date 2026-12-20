@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Frame } from "../lib/api";
+import { Modal } from "./Modal";
 import { exportURL, type ExportFormat } from "../lib/export";
 
 const FORMATS: { id: ExportFormat; name: string; hint: string }[] = [
@@ -39,17 +40,14 @@ export function Export(p: { project: string; name: string; frames: Frame[]; onCl
     }
   };
   return (
-    <div className="fixed inset-0 z-20 grid place-items-center bg-black/70 p-4 backdrop-blur-sm" onClick={busy ? undefined : p.onClose}>
+    <Modal title="Export" onClose={p.onClose} busy={busy}>
       <form
-        className="card w-full max-w-md p-5"
-        onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
           void run();
         }}
       >
-        <h2 className="mb-4 text-[15px] font-semibold">Export</h2>
-        <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="Format">
           {FORMATS.map((f) => (
             <button key={f.id} type="button" aria-pressed={format === f.id} className="btn justify-center" onClick={() => setFormat(f.id)} title={f.hint}>
               {f.name}
@@ -70,8 +68,8 @@ export function Export(p: { project: string; name: string; frames: Frame[]; onCl
         <ul className="mb-3 max-h-56 space-y-1 overflow-y-auto">
           {p.frames.map((f) => (
             <li key={f.id}>
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={chosen.includes(f.id)} onChange={() => toggle(f.id)} />
+              <label className="flex min-h-9 cursor-pointer items-center gap-2.5 rounded-lg px-1 text-[13px] hover:bg-[var(--panel-2)]">
+                <input type="checkbox" className="size-4 accent-[var(--t1)]" checked={chosen.includes(f.id)} onChange={() => toggle(f.id)} />
                 <span className="flex-1 truncate">{f.name}</span>
                 <span className="text-xs text-[var(--t3)]">
                   {f.width}×{f.height}
@@ -80,16 +78,20 @@ export function Export(p: { project: string; name: string; frames: Frame[]; onCl
             </li>
           ))}
         </ul>
-        {error && <p className="mb-3 text-[13px] text-[var(--danger)]">{error}</p>}
-        <div className="flex justify-end gap-2">
-          <button type="button" className="btn" onClick={p.onClose} disabled={busy}>
+        {error && (
+          <p className="mb-3 text-[13px] text-[var(--danger)]" role="alert">
+            Vicent could not export: {error}
+          </p>
+        )}
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <button type="button" className="btn justify-center" onClick={p.onClose} disabled={busy}>
             Cancel
           </button>
-          <button className="btn btn-primary" disabled={busy || chosen.length === 0}>
+          <button className="btn btn-primary justify-center" disabled={busy || chosen.length === 0}>
             {busy ? "Rendering…" : `Export ${chosen.length} frame${chosen.length === 1 ? "" : "s"}`}
           </button>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 }
