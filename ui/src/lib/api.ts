@@ -105,7 +105,7 @@ export interface ProjectView {
 }
 
 export interface Message {
-  kind: "user" | "text" | "tool" | "done" | "error" | "limit";
+  kind: "user" | "text" | "tool" | "done" | "error" | "limit" | "offer" | "brand";
   text: string;
   /** A tool's technical side: the tool and the file. */
   detail?: string;
@@ -286,3 +286,58 @@ export function listen(on: (e: ServerEvent) => void): () => void {
   };
   return () => es.close();
 }
+
+/** One event stream shared by every part of the page that listens (a browser keeps few open at once). */
+const sharedOn = new Set<(e: ServerEvent) => void>();
+let sharedStop: (() => void) | null = null;
+export function onEvent(on: (e: ServerEvent) => void): () => void {
+  sharedOn.add(on);
+  sharedStop ??= listen((e) => sharedOn.forEach((f) => f(e)));
+  return () => {
+    sharedOn.delete(on);
+    if (sharedOn.size === 0 && sharedStop) {
+      sharedStop();
+      sharedStop = null;
+    }
+  };
+}
+
+export interface Reference {
+  id: string;
+  name: string;
+  commit?: string;
+  source: string;
+  added: string;
+  files: number;
+  size: number;
+  left?: number;
+}
+
+export interface SheetItem {
+  value: string;
+  name?: string;
+  file?: string;
+}
+
+export interface BrandSheet {
+  id: string;
+  name: string;
+  what: SheetItem;
+  audience: SheetItem;
+  voice: SheetItem;
+  colors: SheetItem[] | null;
+  fonts: SheetItem[] | null;
+  logos: SheetItem[] | null;
+  ref?: string;
+  project?: string;
+  edited?: boolean;
+}
+
+export const refsApi = {
+  list: (id: string) => call<{ references: Reference[]; brand?: BrandSheet; brands: BrandSheet[] | null }>("GET", `/api/projects/${id}/references`),
+  add: (id: string, path: string) => call<Reference>("POST", `/api/projects/${id}/references`, { path }),
+  refresh: (id: string, ref: string) => call<Reference>("POST", `/api/projects/${id}/references/${ref}/refresh`),
+  remove: (id: string, ref: string) => call<{ ok: boolean }>("DELETE", `/api/projects/${id}/references/${ref}`),
+  saveSheet: (s: BrandSheet) => call<BrandSheet>("PUT", `/api/brands/${s.id}`, s),
+  useSheet: (id: string, brand: string) => call<{ ok: boolean }>("PUT", `/api/projects/${id}/brand`, { brand }),
+};

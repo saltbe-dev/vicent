@@ -1,6 +1,6 @@
 import { ask } from "../lib/ask";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, Download, Frame as FrameIcon, History as HistoryIcon, MessageSquare, Minus, Keyboard, LayoutGrid, MousePointer2, Plus, Send, Shapes, Undo2, X } from "lucide-react";
+import { ArrowLeft, Download, Frame as FrameIcon, History as HistoryIcon, MessageSquare, Minus, Palette, Keyboard, LayoutGrid, MousePointer2, Plus, Send, Shapes, Undo2, X } from "lucide-react";
 import { api, listen, type DevStatus, type Frame, type HistoryEntry, type Message, type ProjectView as PV, type RunInfo, type Token, type Component, type Screen, type SessionLink } from "../lib/api";
 import { pickBody, pickCommand, pickStep, readPick, type Box, type PickCommand, type PickMessage, type PickRect, type PickStep } from "../lib/pick";
 import { lastUndoable } from "../lib/history";
@@ -16,6 +16,7 @@ import { Library } from "./Library";
 import { Export } from "./Export";
 import { ModelPicker } from "./ModelPicker";
 import { Feed } from "./Feed";
+import { BrandPanel, useLookInRepo } from "./Brand";
 import { posts } from "../lib/feed";
 import { Modal } from "./Modal";
 
@@ -55,7 +56,8 @@ export function ProjectView({ id }: { id: string }) {
   const card = useRef<HTMLDivElement>(null);
   const waitingRef = useRef(waiting);
   waitingRef.current = waiting;
-  const [tab, setTab] = useState<"chat" | "history" | "library">("chat");
+  const [tab, setTab] = useState<"chat" | "history" | "library" | "brand">("chat");
+  const lookRepo = useLookInRepo(id);
   const [tokens, setTokens] = useState<Token[]>([]);
   const [components, setComponents] = useState<Component[]>([]);
   const [highlight, setHighlight] = useState<string[]>([]);
@@ -659,6 +661,7 @@ export function ProjectView({ id }: { id: string }) {
                 ["chat", "Chat", MessageSquare],
                 ["history", "History", HistoryIcon],
                 ["library", "Library", Shapes],
+                ["brand", "Brand", Palette],
               ] as const
             ).map(([t, label, Icon]) => (
               <button key={t} type="button" className="nav-item flex-1 justify-center" aria-current={tab === t} onClick={() => setTab(t)}>
@@ -685,7 +688,11 @@ export function ProjectView({ id }: { id: string }) {
               picker={<ModelPicker project={id} />}
               project={id}
               onContinue={(c) => api.continueWith(id, c).then(() => undefined, fail)}
+              onLookRepo={lookRepo.look}
+              onBrand={() => setTab("brand")}
             />
+          ) : tab === "brand" ? (
+            <BrandPanel project={id} onError={fail} />
           ) : tab === "history" ? (
             <History entries={history} busy={!!run} onUndo={undo} />
           ) : (
@@ -712,7 +719,7 @@ export function ProjectView({ id }: { id: string }) {
       {/* Inside Brine, whose own tabs are down there, they go on top instead. */}
       <nav
         aria-label="Views"
-        className={`grid shrink-0 grid-cols-4 gap-1 border-[var(--line)] px-2 md:hidden ${inBrine ? "-order-1 mb-1.5 border-b pb-1.5" : "border-t pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]"}`}
+        className={`grid shrink-0 grid-cols-5 gap-1 border-[var(--line)] px-2 md:hidden ${inBrine ? "-order-1 mb-1.5 border-b pb-1.5" : "border-t pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]"}`}
       >
         <button type="button" className={`nav-item ${inBrine ? "nav-row justify-center" : ""}`} aria-current={!panel} onClick={() => setPanel(false)}>
           <FrameIcon /> Design
@@ -722,6 +729,7 @@ export function ProjectView({ id }: { id: string }) {
             ["chat", "Chat", MessageSquare],
             ["history", "History", HistoryIcon],
             ["library", "Library", Shapes],
+            ["brand", "Brand", Palette],
           ] as const
         ).map(([t, label, Icon]) => (
           <button
@@ -739,6 +747,7 @@ export function ProjectView({ id }: { id: string }) {
           </button>
         ))}
       </nav>
+      {lookRepo.dialog}
       {keys && (
         <Modal title="Keyboard shortcuts" onClose={() => setKeys(false)}>
           <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2.5 text-[13px]">

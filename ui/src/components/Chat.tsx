@@ -9,6 +9,8 @@ export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: str
   /** The model picker, in the field's corner. */ picker?: ReactNode;
   /** The project, for the limit card's list of who can take over. */ project?: string;
   /** Another model takes the stopped request over. */ onContinue?: (c: Choice) => Promise<void>;
+  /** The agent asked for the brand's repo: show where to give one. */ onLookRepo?: () => void;
+  /** The agent made a brand sheet: open it to check. */ onBrand?: () => void;
 }) {
   const [text, setText] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
@@ -65,7 +67,18 @@ export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: str
           </div>
         )}
         {p.messages.map((m, i) =>
-          m.kind === "limit" ? <LimitCard key={i} m={m} project={p.project} onContinue={i === p.messages.length - 1 && !p.run ? p.onContinue : undefined} /> : <Bubble key={i} m={m} />,
+          m.kind === "limit" ? (
+            <LimitCard key={i} m={m} project={p.project} onContinue={i === p.messages.length - 1 && !p.run ? p.onContinue : undefined} />
+          ) : (m.kind === "offer" && p.onLookRepo) || (m.kind === "brand" && p.onBrand) ? (
+            <div key={i} className="rounded-2xl border border-[var(--line-2)] px-3.5 py-3 text-[13px]">
+              <Markdown text={m.text} />
+              <button type="button" className="btn btn-small mt-2" onClick={m.kind === "offer" ? p.onLookRepo : p.onBrand}>
+                {m.kind === "offer" ? "Look in a repo" : "Check the brand sheet"}
+              </button>
+            </div>
+          ) : (
+            <Bubble key={i} m={m} />
+          ),
         )}
         {p.run && (
           <p className={`chip chip-orange ${p.working ? "items-start rounded-xl py-1.5 text-left whitespace-normal [&>.live-dot]:mt-1" : ""}`} role="status">

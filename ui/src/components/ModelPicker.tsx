@@ -1,6 +1,6 @@
 import { Check, ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { api, listen, type Choice, type CLI, type Message, type Models } from "../lib/api";
+import { api, onEvent, type Choice, type CLI, type Message, type Models } from "../lib/api";
 import { tellBrine } from "../lib/embed";
 
 /** A time a model comes back, in the person's own clock: "19:20", or "tomorrow at 07:20". */
@@ -18,7 +18,7 @@ const watchers = new Set<() => void>();
 let stopListening: (() => void) | null = null;
 function watchModels(on: () => void): () => void {
   watchers.add(on);
-  stopListening ??= listen((e) => {
+  stopListening ??= onEvent((e) => {
     if (e.type === "models") watchers.forEach((w) => w());
   });
   return () => {
