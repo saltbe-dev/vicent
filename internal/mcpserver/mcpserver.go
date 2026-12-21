@@ -194,7 +194,7 @@ func obj(props map[string]any, required ...string) map[string]any {
 var (
 	idProp     = map[string]any{"type": "string", "description": "Frame id: lowercase letters, digits and dashes (e.g. sign-in)."}
 	nameProp   = map[string]any{"type": "string", "description": "Name shown on the canvas."}
-	presetProp = map[string]any{"type": "string", "enum": []string{"phone", "tablet", "desktop", "slide", "post", "story"}, "description": "Size: phone 390×844, tablet 834×1194, desktop 1440×900, slide 1920×1080, post 1080×1080, story 1080×1920."}
+	presetProp = map[string]any{"type": "string", "enum": []string{"phone", "tablet", "desktop", "slide", "portrait", "post", "story"}, "description": "Size: phone 390×844, tablet 834×1194, desktop 1440×900, slide 1920×1080, Instagram: portrait post 1080×1350 (the feed's best), square post 1080×1080, story or reel 1080×1920."}
 	intProp    = func(d string) map[string]any { return map[string]any{"type": "integer", "description": d} }
 	pathProp   = map[string]any{"type": "string", "description": "Page shown, starting with /. Default for this project's template: /frames/<id>."}
 )

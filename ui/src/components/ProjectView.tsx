@@ -1,6 +1,6 @@
 import { ask } from "../lib/ask";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, Download, Frame as FrameIcon, History as HistoryIcon, MessageSquare, Minus, Keyboard, MousePointer2, Plus, Send, Shapes, Undo2, X } from "lucide-react";
+import { ArrowLeft, Download, Frame as FrameIcon, History as HistoryIcon, MessageSquare, Minus, Keyboard, LayoutGrid, MousePointer2, Plus, Send, Shapes, Undo2, X } from "lucide-react";
 import { api, listen, type DevStatus, type Frame, type HistoryEntry, type Message, type ProjectView as PV, type RunInfo, type Token, type Component, type Screen, type SessionLink } from "../lib/api";
 import { pickBody, pickCommand, pickStep, readPick, type Box, type PickCommand, type PickMessage, type PickRect, type PickStep } from "../lib/pick";
 import { lastUndoable } from "../lib/history";
@@ -15,6 +15,8 @@ import { AddFrame } from "./AddFrame";
 import { Library } from "./Library";
 import { Export } from "./Export";
 import { ModelPicker } from "./ModelPicker";
+import { Feed } from "./Feed";
+import { posts } from "../lib/feed";
 import { Modal } from "./Modal";
 
 /** What is picked in a frame, and where it is in that frame's page. */
@@ -60,6 +62,7 @@ export function ProjectView({ id }: { id: string }) {
   const [panel, setPanel] = useState(true);
   const [adding, setAdding] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [feed, setFeed] = useState(false);
   const [keys, setKeys] = useState(false);
   const [zoom, setZoom] = useState(0.5);
   const [fitSignal, setFitSignal] = useState(0);
@@ -522,6 +525,11 @@ export function ProjectView({ id }: { id: string }) {
         <button type="button" className="btn btn-ghost btn-icon hidden md:inline-flex" onClick={() => setKeys(true)} aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">
           <Keyboard />
         </button>
+        {posts(frames).length > 0 && (
+          <button type="button" className="btn btn-icon shrink-0" onClick={() => setFeed(true)} aria-label="Feed" title="Feed: the posts as on your profile">
+            <LayoutGrid />
+          </button>
+        )}
         {link ? (
           <>
             <button type="button" className="btn btn-icon shrink-0" disabled={!frames.length} onClick={() => setExporting(true)} aria-label="Export" title="Export">
@@ -754,6 +762,7 @@ export function ProjectView({ id }: { id: string }) {
           <AboutSession link={link} name={pv?.project.name ?? ""} />
         </Modal>
       )}
+      {feed && <Feed project={id} frames={frames} onClose={() => setFeed(false)} />}
       {exporting && pv && <Export project={id} name={pv.project.name} frames={frames} onClose={() => setExporting(false)} />}
       {adding && pv && (
         <AddFrame

@@ -59,8 +59,9 @@ var Presets = []Preset{
 	{"tablet", "Tablet", 834, 1194},
 	{"desktop", "Desktop", 1440, 900},
 	{"slide", "Slide 16:9", 1920, 1080},
-	{"post", "Post 1:1", 1080, 1080},
-	{"story", "Story 9:16", 1080, 1920},
+	{"portrait", "Instagram post 4:5", 1080, 1350},
+	{"post", "Instagram post 1:1", 1080, 1080},
+	{"story", "Instagram story 9:16", 1080, 1920},
 }
 
 // PresetByID finds a preset.
