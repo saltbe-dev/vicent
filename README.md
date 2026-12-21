@@ -123,7 +123,8 @@ scripts/build-linux.sh 0.6.0                # dist/vicent_0.6.0_linux_{amd64,arm
 Each archive has `vicent` (with the UI inside), its `LICENSE`, and a static `ffmpeg` and
 `ffprobe` built from source by `scripts/build-ffmpeg.sh`, with `LICENSE.ffmpeg`; the source
 they were built from lands in `dist/` too, to publish with them. A tag `v*` runs the tests
-and publishes all of it to the GitHub Release (`.github/workflows/release.yml`). This is
+and publishes all of it to the GitHub Release, once the owner copies
+`scripts/release-workflow.yml` to `.github/workflows/release.yml`. This is
 what Brine installs to show Vicent in its own page:
 [docs/brine-embed.md](docs/brine-embed.md).
 

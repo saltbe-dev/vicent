@@ -133,7 +133,8 @@ The tests that hold it are `internal/api/embedded_test.go`, `internal/embed/embe
 
 ## The release Brine installs
 
-`scripts/build-linux.sh <version>` builds, and `.github/workflows/release.yml` publishes on
+`scripts/build-linux.sh <version>` builds, and `scripts/release-workflow.yml` (which the
+owner copies to `.github/workflows/release.yml` to turn it on) publishes on
 a tag `v*`, into the GitHub Release of this repository:
 
 | File | What |

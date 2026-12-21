@@ -1,0 +1,110 @@
+# To turn this on, the owner copies this file to .github/workflows/release.yml (it is kept here because the token that pushes this repository may not write workflows).
+# A tag v* (v0.6.0) makes a Release with Vicent for Linux, as Brine's
+# "Install Vicent" takes it (docs/brine-embed.md, scripts/build-linux.sh):
+#
+#   vicent_<version>_linux_amd64.tar.gz, vicent_<version>_linux_arm64.tar.gz
+#   SHA256SUMS
+#   the source ffmpeg and ffprobe inside them were built from
+#
+# The tests run first; nothing is published when one fails. Every action is
+# fixed at a commit, and the token can only read, but for the one job that
+# writes the Release.
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: The UI (typecheck, tests, build)
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm -C ui typecheck
+          pnpm -C ui test
+          pnpm -C ui build
+      - name: The daemon (vet, tests)
+        # Tests that need ffmpeg, LibreOffice or Chrome skip here; the video
+        # tests run again below, with the ffmpeg that is released.
+        run: |
+          test -z "$(gofmt -l cmd internal)"
+          go vet ./...
+          go test ./...
+      - name: The desktop app
+        working-directory: desktop
+        run: node --test
+
+  release:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: write # to make the Release and add its files; nothing else
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: What the ffmpeg build needs
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm make xz-utils
+      - name: ffmpeg and ffprobe, kept between releases while their versions stay
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/ffmpeg
+          key: ffmpeg-${{ hashFiles('scripts/build-ffmpeg.sh') }}
+      - name: Build
+        env:
+          TAG: ${{ github.ref_name }}
+        run: scripts/build-linux.sh "$TAG"
+      - name: Check what was built
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#v}
+          (cd dist && sha256sum -c SHA256SUMS)
+          mkdir -p check
+          tar -xzf "dist/vicent_${version}_linux_amd64.tar.gz" -C check
+          ls -l check
+          test "$(check/vicent version)" = "vicent $version"
+          check/ffmpeg -hide_banner -version | head -n 1
+          check/ffprobe -hide_banner -version | head -n 1
+          # The video tests, with the ffmpeg that is released.
+          VICENT_FFMPEG="$PWD/check/ffmpeg" go test ./internal/video/ ./internal/api/ -run 'Video|Caption|Export|FFmpeg|Embedded'
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --title "Vicent ${TAG#v}" --generate-notes
+          fi
+          gh release upload "$TAG" dist/* --clobber
