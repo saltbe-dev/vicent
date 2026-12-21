@@ -1,19 +1,26 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "./lib/api";
+import { fromBrine, setEmbed, tellBrine } from "./lib/embed";
 import { Projects } from "./components/Projects";
 import { ProjectView } from "./components/ProjectView";
 import { Logo } from "./components/Logo";
 import { Dialogs } from "./components/Dialogs";
 
-/** The page shown for the address: the projects, or one project. */
-function route(): { project?: string } {
-  const m = /^\/p\/([0-9a-f]{12})\/?$/.exec(location.pathname);
-  return m ? { project: m[1] } : {};
+export type Section = "projects" | "presets" | "photos" | "videos" | "folders";
+
+/** The page shown for the address: a section of the home page, or one project. */
+export function route(path = location.pathname): { project?: string; section: Section } {
+  const m = /^\/p\/([0-9a-f]{12})\/?$/.exec(path);
+  if (m) return { project: m[1], section: "projects" };
+  const s = /^\/(presets|photos|videos|folders)\/?$/.exec(path);
+  return { section: (s?.[1] as Section) ?? "projects" };
 }
 
-export function go(path: string) {
-  history.pushState(null, "", path);
+/** Goes to a page. Inside Brine, Brine's page is told, so its own address follows. */
+export function go(path: string, told = false) {
+  if (path !== location.pathname) history.pushState(null, "", path);
   dispatchEvent(new PopStateEvent("popstate"));
+  if (!told) tellBrine({ vicent: "route", path });
 }
 
 export function App() {
@@ -22,7 +29,11 @@ export function App() {
   const [r, setR] = useState(route);
 
   useEffect(() => {
-    const on = () => setR(route());
+    const on = (e: PopStateEvent) => {
+      setR(route());
+      // The browser's own back and forward: Brine's address follows too.
+      if (e.isTrusted) tellBrine({ vicent: "route", path: location.pathname });
+    };
     addEventListener("popstate", on);
     return () => removeEventListener("popstate", on);
   }, []);
@@ -43,8 +54,23 @@ export function App() {
     }
     api
       .me()
-      .then(() => setAuth("ok"))
+      .then((me) => {
+        setEmbed({ embedded: !!me.embedded, parent: me.parent, preview: me.preview });
+        setAuth("ok");
+        tellBrine({ vicent: "ready" });
+      })
       .catch((e) => setAuth(e instanceof ApiError && e.status === 401 ? "no" : "ok"));
+  }, []);
+
+  // Inside Brine: its page may ask for a page of Vicent (its own back and
+  // forward, a link). Only its window, at its origin, is listened to.
+  useEffect(() => {
+    const on = (e: MessageEvent) => {
+      const path = fromBrine(e);
+      if (path) go(path, true);
+    };
+    addEventListener("message", on);
+    return () => removeEventListener("message", on);
   }, []);
 
   if (auth === "checking") return null;
@@ -63,7 +89,7 @@ export function App() {
     );
   return (
     <>
-      {r.project ? <ProjectView id={r.project} /> : <Projects />}
+      {r.project ? <ProjectView id={r.project} /> : <Projects section={r.section} />}
       <Dialogs />
     </>
   );

@@ -344,6 +344,40 @@ body {
   }
 }
 
+/* Inside Brine: the sections as one compact row on top, at every width. */
+.nav-item.nav-row {
+  flex-direction: row;
+  gap: 0.45rem;
+  min-height: 0;
+  border-radius: 999px;
+  padding: 0.4rem 0.8rem;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.nav-item.nav-row svg {
+  width: 16px;
+  height: 16px;
+}
+@media (pointer: coarse), (max-width: 640px) {
+  .nav-item.nav-row {
+    min-height: 2.75rem;
+  }
+}
+/* On a phone the four fit side by side: nothing to scroll to. */
+@media (max-width: 480px) {
+  .nav-item.nav-row {
+    flex: 1 1 0;
+    justify-content: center;
+    gap: 0.3rem;
+    padding-inline: 0.25rem;
+    font-size: 12.5px;
+  }
+  .nav-item.nav-row svg {
+    width: 15px;
+    height: 15px;
+  }
+}
+
 /* Fingers: everything to press is at least 44 px, and fields are 16 px so
    the phone does not zoom into them. */
 @media (pointer: coarse), (max-width: 640px) {

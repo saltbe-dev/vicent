@@ -2,13 +2,13 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Aperture, Check, Clapperboard, FolderLock, FolderPlus, Images, FolderOpen, LayoutGrid, Plus, Search, Trash2, X } from "lucide-react";
 import { api, type ProjectInfo, type SuggestedFolder } from "../lib/api";
 import { shortPath } from "../lib/paths";
-import { go } from "../App";
+import { go, type Section } from "../App";
+import { embed } from "../lib/embed";
+import { Needs } from "./Needs";
 import { Logo } from "./Logo";
 import { Photos } from "./Photos";
 import { Presets } from "./Presets";
 import { Videos } from "./Video";
-
-type Section = "projects" | "presets" | "photos" | "videos" | "folders";
 
 const NAV: { id: Section; label: string; short: string; icon: typeof LayoutGrid }[] = [
   { id: "projects", label: "Projects", short: "Projects", icon: LayoutGrid },
@@ -47,8 +47,12 @@ function Problem({ id, children }: { id?: string; children: string }) {
 }
 
 /** The projects, the photo presets, the allowed folders, and making a project. */
-export function Projects() {
-  const [section, setSection] = useState<Section>("projects");
+export function Projects(props: { section: Section }) {
+  // Inside Brine the folders are Vicent's own, made and allowed already: there is nothing to manage.
+  const inBrine = embed().embedded;
+  const section: Section = inBrine && props.section === "folders" ? "projects" : props.section;
+  const setSection = (s: Section) => go(s === "projects" ? "/" : `/${s}`);
+  const nav = inBrine ? NAV.filter((n) => n.id !== "folders") : NAV;
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const [folders, setFolders] = useState<string[]>([]);
   const [suggested, setSuggested] = useState<SuggestedFolder[]>([]);
@@ -95,29 +99,45 @@ export function Projects() {
   const first = projects.length === 0;
 
   return (
-    <div className="flex h-full flex-col md:flex-row">
-      {/* On a phone: the logo on top, the sections in a bar under the thumb. */}
-      <header className="flex shrink-0 items-center border-b border-[var(--line)] px-4 py-2.5 md:hidden">
-        <Logo words />
-      </header>
-      <nav
-        aria-label="Sections"
-        className="order-last grid shrink-0 grid-cols-5 gap-1 border-t border-[var(--line)] bg-[var(--bg)] px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] md:order-none md:flex md:w-60 md:flex-col md:items-stretch md:border-t-0 md:border-r md:px-4 md:py-5"
-      >
-        <div className="mb-6 hidden px-2 md:block">
-          <Logo words />
-        </div>
-        {NAV.map((n) => (
-          <button key={n.id} type="button" className="nav-item" aria-current={section === n.id} onClick={() => setSection(n.id)}>
-            <n.icon />
-            <span className="md:hidden">{n.short}</span>
-            <span className="hidden md:inline">{n.label}</span>
-          </button>
-        ))}
-      </nav>
+    <div className={`flex h-full flex-col ${inBrine ? "" : "md:flex-row"}`}>
+      {inBrine ? (
+        // Inside Brine, which has its own frame and its own tabs: one compact
+        // row on top of the content, on a phone too.
+        <nav aria-label="Sections" className="flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--line)] px-2 py-1.5 sm:px-4">
+          {nav.map((n) => (
+            <button key={n.id} type="button" className="nav-item nav-row" aria-current={section === n.id} onClick={() => setSection(n.id)}>
+              <n.icon />
+              {n.label}
+            </button>
+          ))}
+        </nav>
+      ) : (
+        <>
+          {/* On a phone: the logo on top, the sections in a bar under the thumb. */}
+          <header className="flex shrink-0 items-center border-b border-[var(--line)] px-4 py-2.5 md:hidden">
+            <Logo words />
+          </header>
+          <nav
+            aria-label="Sections"
+            className="order-last grid shrink-0 grid-cols-5 gap-1 border-t border-[var(--line)] bg-[var(--bg)] px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] md:order-none md:flex md:w-60 md:flex-col md:items-stretch md:border-t-0 md:border-r md:px-4 md:py-5"
+          >
+            <div className="mb-6 hidden px-2 md:block">
+              <Logo words />
+            </div>
+            {nav.map((n) => (
+              <button key={n.id} type="button" className="nav-item" aria-current={section === n.id} onClick={() => setSection(n.id)}>
+                <n.icon />
+                <span className="md:hidden">{n.short}</span>
+                <span className="hidden md:inline">{n.label}</span>
+              </button>
+            ))}
+          </nav>
+        </>
+      )}
 
       <main className="min-h-0 flex-1 overflow-y-auto">
         <div className={`mx-auto ${section === "videos" ? "max-w-7xl" : section === "photos" ? "max-w-6xl" : "max-w-5xl"} px-4 py-6 sm:px-8 sm:py-10`}>
+          {inBrine && <Needs />}
           {error && (
             <div className="card mb-6 flex flex-wrap items-center gap-3 border-[var(--danger)]/40 px-4 py-3 text-[13px]" role="alert">
               <p className="mr-auto text-[var(--danger)]">{error}</p>
@@ -131,6 +151,16 @@ export function Projects() {
               <p className="text-[13px] text-[var(--t2)]" role="status">
                 Loading your projects…
               </p>
+            ) : first && !error && inBrine ? (
+              <div className="mx-auto max-w-xl">
+                <header className="mb-6">
+                  <h1 className="text-2xl font-semibold tracking-[-0.01em]">Welcome to Vicent</h1>
+                  <p className="mt-1.5 text-[14px] text-[var(--t2)]">Design an app by talking and pointing. Name your first project and you are in.</p>
+                </header>
+                <div className="card p-5">
+                  <NameProject load={load} />
+                </div>
+              </div>
             ) : first && !error ? (
               <Welcome folders={folders} suggested={suggested} load={load} />
             ) : (
@@ -169,7 +199,7 @@ export function Projects() {
                         <X />
                       </button>
                     </div>
-                    <NewProject folders={folders} load={load} onFolders={() => setSection("folders")} onClose={() => setCreating(false)} />
+                    {inBrine ? <NameProject load={load} onClose={() => setCreating(false)} /> : <NewProject folders={folders} load={load} onFolders={() => setSection("folders")} onClose={() => setCreating(false)} />}
                   </section>
                 )}
 
@@ -192,9 +222,12 @@ export function Projects() {
                             <FolderOpen className="size-4 text-[var(--t2)]" strokeWidth={1.6} />
                           </span>
                           <span className="w-full text-[14px] font-semibold [overflow-wrap:anywhere]">{p.name}</span>
-                          <span className="w-full truncate font-mono text-[11.5px] text-[var(--t3)]" title={p.dir}>
-                            {shortPath(p.dir)}
-                          </span>
+                          {/* Inside Brine the folder is Vicent's own: its path says nothing to the person. */}
+                          {!inBrine && (
+                            <span className="w-full truncate font-mono text-[11.5px] text-[var(--t3)]" title={p.dir}>
+                              {shortPath(p.dir)}
+                            </span>
+                          )}
                           {p.allowed ? (
                             <span className="chip">Created {new Date(p.created).toLocaleDateString()}</span>
                           ) : (
@@ -219,6 +252,43 @@ export function Projects() {
         </div>
       </main>
     </div>
+  );
+}
+
+/** Making a project inside Brine: a name is all it takes. Vicent keeps it in its own folder. */
+function NameProject(p: { load: () => void; onClose?: () => void }) {
+  const [name, setName] = useState("");
+  const make = useAct(p.load);
+  const ids = { name: useId(), made: useId() };
+  return (
+    <form
+      className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && p.onClose) p.onClose();
+      }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!name.trim()) return;
+        void make.run(async () => {
+          const made = await api.newProject(name.trim());
+          go(`/p/${made.id}`);
+        });
+      }}
+    >
+      <div>
+        <label htmlFor={ids.name} className="mb-1.5 block text-[12.5px] text-[var(--t2)]">
+          What are you making?
+        </label>
+        <input id={ids.name} autoFocus className="input" placeholder="Todo app" maxLength={80} aria-invalid={!!make.error} aria-describedby={make.error ? ids.made : undefined} value={name} onChange={(e) => setName(e.target.value)} />
+      </div>
+      <button className="btn btn-primary justify-center" disabled={make.busy || !name.trim()}>
+        {make.busy ? "Creating…" : "Create project"}
+      </button>
+      <div className="space-y-1 sm:col-span-2">
+        <Problem id={ids.made}>{make.error}</Problem>
+        <p className="text-[12px] text-[var(--t3)]">Vicent makes a React app with one phone frame. You change it by asking.</p>
+      </div>
+    </form>
   );
 }
 

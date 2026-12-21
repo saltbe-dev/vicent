@@ -5,6 +5,7 @@ import { api, listen, type DevStatus, type Frame, type HistoryEntry, type Messag
 import { pickBody, pickCommand, pickStep, readPick, type Box, type PickCommand, type PickMessage, type PickRect, type PickStep } from "../lib/pick";
 import { lastUndoable } from "../lib/history";
 import { starters } from "../lib/starters";
+import { embed } from "../lib/embed";
 import { go } from "../App";
 import { Canvas } from "./Canvas";
 import { Chat } from "./Chat";
@@ -62,6 +63,9 @@ export function ProjectView({ id }: { id: string }) {
   const [zoom, setZoom] = useState(0.5);
   const [fitSignal, setFitSignal] = useState(0);
   const [zoomSignal, setZoomSignal] = useState({ factor: 1, n: 0 });
+  // Inside Brine one project at a time has the frames: the name of the one that took them from this one.
+  const [taken, setTaken] = useState<string | null>(null);
+  const inBrine = embed().embedded;
   const frameEls = useRef(new Map<string, HTMLIFrameElement>()).current;
   const selectingRef = useRef(selecting);
   selectingRef.current = selecting;
@@ -104,6 +108,16 @@ export function ProjectView({ id }: { id: string }) {
   useEffect(
     () =>
       listen((e) => {
+        if (e.type === "open") {
+          const d = e.data as { project: string; name: string };
+          if (d.project === id) setTaken(null);
+          else {
+            setTaken(d.name);
+            setSelecting(false);
+            setPV((v) => (v ? { ...v, preview: undefined } : v));
+          }
+          return;
+        }
         if (e.project !== id) return;
         switch (e.type) {
           case "frames":
@@ -323,7 +337,7 @@ export function ProjectView({ id }: { id: string }) {
   const last = lastUndoable(history);
   return (
     <div className="flex h-full flex-col">
-      <header className="flex shrink-0 flex-wrap items-center gap-1.5 px-2 py-1.5 sm:px-3 md:h-12 md:flex-nowrap md:py-0">
+      <header className={`flex shrink-0 flex-wrap items-center gap-1.5 px-2 py-1.5 sm:px-3 md:h-12 md:flex-nowrap md:py-0 ${inBrine ? "-order-2" : ""}`}>
         <button type="button" className="btn btn-ghost btn-icon" onClick={() => go("/")} aria-label="Back to projects" title="Back to projects">
           <ArrowLeft />
         </button>
@@ -415,7 +429,29 @@ export function ProjectView({ id }: { id: string }) {
             onZoom={setZoom}
             onView={() => setViewTick((n) => n + 1)}
           />
-          {!ready && <DevOverlay dev={dev} onRetry={() => api.open(id).then(setPV, fail)} />}
+          {!ready && !taken && <DevOverlay dev={dev} onRetry={() => api.open(id).then(setPV, fail)} />}
+          {taken && (
+            <div className="absolute inset-0 grid place-items-center bg-[var(--panel)] p-6">
+              <div className="max-w-sm text-center text-[13px]" role="status">
+                <p className="mb-1 text-[15px] font-semibold">“{taken}” is open now</p>
+                <p className="mb-4 text-[var(--t2)]">Vicent shows the frames of one project at a time. Nothing here was lost: open this project again to go on with it.</p>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setError("");
+                    api.open(id).then((v) => {
+                      setPV(v);
+                      setDev(v.dev);
+                      setTaken(null);
+                    }, fail);
+                  }}
+                >
+                  Open this project here
+                </button>
+              </div>
+            </div>
+          )}
           {pick && (
             <PickPanel
               pick={pick}
@@ -495,8 +531,12 @@ export function ProjectView({ id }: { id: string }) {
         </aside>
       </div>
       {/* On a phone: the canvas and the panel's tabs, one at a time, under the thumb. */}
-      <nav aria-label="Views" className="grid shrink-0 grid-cols-4 gap-1 border-t border-[var(--line)] px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] md:hidden">
-        <button type="button" className="nav-item" aria-current={!panel} onClick={() => setPanel(false)}>
+      {/* Inside Brine, whose own tabs are down there, they go on top instead. */}
+      <nav
+        aria-label="Views"
+        className={`grid shrink-0 grid-cols-4 gap-1 border-[var(--line)] px-2 md:hidden ${inBrine ? "-order-1 mb-1.5 border-b pb-1.5" : "border-t pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]"}`}
+      >
+        <button type="button" className={`nav-item ${inBrine ? "nav-row justify-center" : ""}`} aria-current={!panel} onClick={() => setPanel(false)}>
           <FrameIcon /> Design
         </button>
         {(
@@ -509,7 +549,7 @@ export function ProjectView({ id }: { id: string }) {
           <button
             key={t}
             type="button"
-            className="nav-item relative"
+            className={`nav-item relative ${inBrine ? "nav-row justify-center" : ""}`}
             aria-current={panel && tab === t}
             onClick={() => {
               setTab(t);

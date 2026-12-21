@@ -79,6 +79,20 @@ export interface Component {
   frames: string[];
 }
 
+/** Something Vicent needs and does not have: what is missing and what to do. */
+export interface Need {
+  id: string;
+  what: string;
+  do: string;
+}
+
+export interface Status {
+  embedded: boolean;
+  needs: Need[];
+  /** Inside Brine: the largest video the browser may send, in bytes. */
+  maxVideo?: number;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -123,13 +137,15 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const api = {
   signIn: (token: string) => call<{ ok: boolean }>("POST", "/api/auth", { token }),
-  me: () => call<{ ok: boolean }>("GET", "/api/me"),
+  me: () => call<{ ok: boolean; embedded?: boolean; parent?: string; preview?: string }>("GET", "/api/me"),
+  status: () => call<Status>("GET", "/api/status"),
   folders: () => call<Folders>("GET", "/api/folders"),
   /** make: the folder is Vicent's own, to be made first. */
   allowFolder: (path: string, make = false) => call<Folders>("POST", "/api/folders", { path, make }),
   removeFolder: (path: string) => call<Folders>("DELETE", "/api/folders", { path }),
   projects: () => call<{ projects: ProjectInfo[] }>("GET", "/api/projects"),
-  newProject: (name: string, dir: string) => call<ProjectInfo>("POST", "/api/projects", { name, dir }),
+  /** dir is left out inside Brine: the project goes into Vicent's own folder. */
+  newProject: (name: string, dir?: string) => call<ProjectInfo>("POST", "/api/projects", { name, dir }),
   importProject: (dir: string) => call<ProjectInfo>("POST", "/api/projects/import", { dir }),
   project: (id: string) => call<ProjectView>("GET", `/api/projects/${id}`),
   open: (id: string) => call<ProjectView>("POST", `/api/projects/${id}/open`),
