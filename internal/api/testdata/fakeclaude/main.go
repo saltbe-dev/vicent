@@ -66,6 +66,16 @@ func main() {
 		_ = os.WriteFile(f, []byte(strings.Replace(string(src), "rounded-control", "rounded-full", 1)), 0o644)
 		tool("Edit", map[string]any{"file_path": f})
 	}
+	// WRITEFILE <path> <word>: writes the word into a file of the project.
+	if f := strings.Fields(prompt[strings.Index(prompt+"WRITEFILE", "WRITEFILE"):]); len(f) >= 3 && strings.Contains(prompt, "WRITEFILE") {
+		file := wd + "/" + f[1]
+		_ = os.MkdirAll(file[:strings.LastIndex(file, "/")], 0o755)
+		_ = os.WriteFile(file, []byte(f[2]+"\n"), 0o644)
+		tool("Write", map[string]any{"file_path": file})
+	}
+	if strings.Contains(prompt, "DUMPARGS") {
+		_ = os.WriteFile(wd+"/agent-args.txt", []byte(strings.Join(os.Args, "\n")), 0o644)
+	}
 	if strings.Contains(prompt, "DUMPENV") {
 		// What the agent's process was started with, for the tests to read.
 		_ = os.WriteFile(wd+"/agent-env.txt", []byte(strings.Join(os.Environ(), "\n")), 0o644)

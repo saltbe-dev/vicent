@@ -6,6 +6,8 @@ package devserver
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +15,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -46,12 +50,29 @@ type Server struct {
 	// OnInstalled is called after the packages were installed, before the
 	// server starts.
 	OnInstalled func()
+	// Installs replace Install for an app Vicent did not make: the commands
+	// of its own package manager, tried in order until one works.
+	Installs [][]string
+	// InstallDir is where the packages are installed, when it is not Dir (a
+	// workspace's top).
+	InstallDir string
+	// Stamp makes the server remember what it installed from, and install
+	// again when the app's package files changed since.
+	Stamp bool
+	// Env is added to the dev server's environment. In Command and Env,
+	// "{port}" is replaced with the port.
+	Env []string
+	// Prepare runs after the packages are there and before the server
+	// starts.
+	Prepare func() error
 
 	mu     sync.Mutex
 	status Status
 	log    []string
 	cancel context.CancelFunc
 	done   chan struct{}
+	// said is a port the server's own output named as where it listens.
+	said int
 }
 
 const maxLog = 200
@@ -86,6 +107,9 @@ func (s *Server) set(st Status) {
 func (s *Server) line(l string) {
 	s.mu.Lock()
 	s.log = append(s.log, l)
+	if m := saidRe.FindStringSubmatch(l); m != nil {
+		s.said, _ = strconv.Atoi(m[1])
+	}
 	if len(s.log) > maxLog {
 		s.log = s.log[len(s.log)-maxLog:]
 	}
@@ -127,16 +151,13 @@ func (s *Server) run(ctx context.Context) {
 		close(s.done)
 		s.mu.Unlock()
 	}()
-	if _, err := os.Stat(filepath.Join(s.Dir, "package.json")); err == nil {
-		if _, err := os.Stat(filepath.Join(s.Dir, "node_modules")); errors.Is(err, os.ErrNotExist) {
-			s.set(Status{State: StateInstalling})
-			if err := s.exec(ctx, Install, nil, nil); err != nil {
-				s.fail(ctx, "installing the project's packages failed: "+err.Error())
-				return
-			}
-			if s.OnInstalled != nil {
-				s.OnInstalled()
-			}
+	if !s.install(ctx) {
+		return
+	}
+	if s.Prepare != nil {
+		if err := s.Prepare(); err != nil {
+			s.fail(ctx, err.Error())
+			return
 		}
 	}
 	port := s.Port
@@ -148,22 +169,34 @@ func (s *Server) run(ctx context.Context) {
 		}
 		port = p
 	}
+	s.mu.Lock()
+	s.said = 0
+	s.mu.Unlock()
 	s.set(Status{State: StateStarting, Port: port})
-	ready := make(chan struct{})
+	ready := make(chan int, 1)
 	go func() {
-		if waitPort(ctx, port, StartTimeout) {
-			close(ready)
+		if p := s.waitPort(ctx, port, StartTimeout); p != 0 {
+			ready <- p
 		}
 	}()
 	exited := make(chan error, 1)
 	go func() {
-		exited <- s.exec(ctx, s.Command, []string{"PORT=" + strconv.Itoa(port), "BROWSER=none"}, nil)
+		at := strings.NewReplacer("{port}", strconv.Itoa(port))
+		argv := make([]string, len(s.Command))
+		for i, a := range s.Command {
+			argv[i] = at.Replace(a)
+		}
+		env := []string{"PORT=" + strconv.Itoa(port), "BROWSER=none"}
+		for _, e := range s.Env {
+			env = append(env, at.Replace(e))
+		}
+		exited <- s.execIn(ctx, s.Dir, argv, env)
 	}()
 	select {
-	case <-ready:
+	case port = <-ready:
 		s.set(Status{State: StateRunning, Port: port})
 	case err := <-exited:
-		s.fail(ctx, fmt.Sprintf("the dev server stopped before answering: %v", err))
+		s.fail(ctx, fmt.Sprintf("the dev server stopped before answering: %v%s", err, s.tail()))
 		return
 	case <-time.After(StartTimeout):
 		s.fail(ctx, fmt.Sprintf("the dev server did not answer on port %d", port))
@@ -190,15 +223,108 @@ func (s *Server) fail(ctx context.Context, msg string) {
 	s.set(Status{State: StateFailed, Error: msg})
 }
 
-// exec runs argv in the project, its output into the log, and stops the
-// whole process group when ctx ends.
-func (s *Server) exec(ctx context.Context, argv, env []string, _ io.Reader) error {
+// saidRe finds the address a dev server prints when it is up.
+var saidRe = regexp.MustCompile(`https?://(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0):(\d{2,5})\b`)
+
+// tail is the last lines the server wrote, for a message about its end.
+func (s *Server) tail() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.log
+	if len(l) > 6 {
+		l = l[len(l)-6:]
+	}
+	if len(l) == 0 {
+		return ""
+	}
+	return "\n" + strings.Join(l, "\n")
+}
+
+// stampFile says what the packages were installed from.
+const stampFile = ".vicent-install"
+
+// packageFiles are what decides which packages an app has.
+var packageFiles = []string{"package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lock", "bun.lockb"}
+
+func (s *Server) stamp(dir string) string {
+	h := sha256.New()
+	for _, d := range []string{dir, s.Dir} {
+		for _, f := range packageFiles {
+			if b, err := os.ReadFile(filepath.Join(d, f)); err == nil {
+				fmt.Fprintf(h, "%s\x00%d\x00", f, len(b))
+				h.Write(b)
+			}
+		}
+		if d == s.Dir {
+			break
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// install installs the app's packages when they are missing, or (Stamp)
+// when its package files changed since Vicent installed them. It reports
+// whether the server can go on.
+func (s *Server) install(ctx context.Context) bool {
+	dir := s.InstallDir
+	if dir == "" {
+		dir = s.Dir
+	}
+	if _, err := os.Stat(filepath.Join(dir, "package.json")); err != nil {
+		return true
+	}
+	mark := filepath.Join(dir, "node_modules", stampFile)
+	want := ""
+	_, err := os.Stat(filepath.Join(dir, "node_modules"))
+	need := errors.Is(err, os.ErrNotExist)
+	if s.Stamp {
+		want = s.stamp(dir)
+		if b, err := os.ReadFile(mark); err != nil || string(b) != want {
+			need = true
+		}
+	}
+	if !need {
+		return true
+	}
+	s.set(Status{State: StateInstalling})
+	cmds := s.Installs
+	if len(cmds) == 0 {
+		cmds = [][]string{Install}
+	}
+	var last error
+	for _, c := range cmds {
+		if _, err := exec.LookPath(c[0]); err != nil {
+			s.fail(ctx, c[0]+" is not installed where Vicent runs, so this app's packages cannot be installed")
+			return false
+		}
+		s.line("$ " + strings.Join(c, " "))
+		if last = s.execIn(ctx, dir, c, []string{"CI=1"}); last == nil || ctx.Err() != nil {
+			break
+		}
+	}
+	if last != nil {
+		s.fail(ctx, "installing the project's packages failed: "+last.Error()+s.tail())
+		return false
+	}
+	if s.Stamp {
+		_ = os.MkdirAll(filepath.Dir(mark), 0o755)
+		_ = os.WriteFile(mark, []byte(want), 0o644)
+	}
+	if s.OnInstalled != nil {
+		s.OnInstalled()
+	}
+	return true
+}
+
+// execIn runs argv in dir, its output into the log, and stops the whole
+// process group when ctx ends.
+func (s *Server) execIn(ctx context.Context, dir string, argv, env []string) error {
 	bin, err := exec.LookPath(argv[0])
 	if err != nil {
 		return err
 	}
 	cmd := exec.Command(bin, argv[1:]...)
-	cmd.Dir = s.Dir
+	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
 	setGroup(cmd)
 	pr, pw := io.Pipe()
@@ -240,21 +366,37 @@ func FreePort() (int, error) {
 	return l.Addr().(*net.TCPAddr).Port, nil
 }
 
-func waitPort(ctx context.Context, port int, max time.Duration) bool {
+// waitPort waits for the server to answer on port, or on the port its own
+// output said it took instead (a script Vicent could not give the port
+// to). It returns the port that answers, or 0.
+func (s *Server) waitPort(ctx context.Context, port int, max time.Duration) int {
 	end := time.Now().Add(max)
 	for time.Now().Before(end) {
-		c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 500*time.Millisecond)
-		if err == nil {
-			c.Close()
-			return true
+		s.mu.Lock()
+		said := s.said
+		s.mu.Unlock()
+		for _, p := range []int{port, said} {
+			if p == 0 || p > 65535 {
+				continue
+			}
+			for _, host := range []string{"127.0.0.1", "::1"} {
+				c, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(p)), 500*time.Millisecond)
+				if err == nil {
+					c.Close()
+					return p
+				}
+			}
+			if p == said && said == port {
+				break
+			}
 		}
 		select {
 		case <-ctx.Done():
-			return false
+			return 0
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
-	return false
+	return 0
 }
 
 func stripANSI(s string) string {

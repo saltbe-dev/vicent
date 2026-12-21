@@ -29,7 +29,7 @@ func gitOK(p state.Project) error {
 	if p.Guard == "" {
 		return nil
 	}
-	return gitx.Guard(p.Guard).Check(p.Dir)
+	return gitx.Guard(p.Guard).Check(p.Repo())
 }
 
 // commit records a change made outside an agent run.
@@ -37,7 +37,7 @@ func (s *Server) commit(ctx context.Context, p state.Project, subject string) (s
 	if err := gitOK(p); err != nil {
 		return "", err
 	}
-	c, err := gitx.Commit(ctx, p.Dir, subject, "")
+	c, err := gitx.Commit(ctx, p.Repo(), subject, "")
 	if err == nil && c != "" {
 		s.Hub.Publish(events.Event{Type: "history", Project: p.ID})
 	}

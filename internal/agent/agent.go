@@ -68,6 +68,9 @@ type Request struct {
 	// Video makes this a video's run: no files, only Vicent's video tools
 	// for that video (ProjectID is unused).
 	Video string
+	// Guest is set when the project is the copy of an app from a Brine
+	// session: the agent works by that app's own rules (GuestPrompt).
+	Guest *Guest
 	// Screen names the screen a file of the project is the page of ("" when
 	// it is none), so the chat can say "Edited the Cart screen".
 	Screen func(rel string) string
@@ -82,6 +85,11 @@ const (
 	videoDisallowed = "Bash,Read,Edit,MultiEdit,Write,Glob,Grep,TodoWrite,WebFetch,WebSearch,Task,NotebookEdit"
 	disallowed      = "Bash,WebFetch,WebSearch,Task,NotebookEdit,Edit(.git/**),Write(.git/**),MultiEdit(.git/**)"
 )
+
+// guestDisallowed keeps the agent out of an app's secrets: files of
+// environment variables are never read or written, whatever a request or a
+// file of the project says.
+const guestDisallowed = "Read(**/.env),Read(**/.env.*),Edit(**/.env),Edit(**/.env.*),Write(**/.env),Write(**/.env.*),MultiEdit(**/.env),MultiEdit(**/.env.*)"
 
 // Args is the CLI's command line for req (the prompt goes on stdin).
 func (r *Runner) Args(req Request, mcpConfig string) []string {
@@ -101,14 +109,18 @@ func (r *Runner) Args(req Request, mcpConfig string) []string {
 		}
 		return args
 	}
+	system, denied := SystemPrompt, disallowed
+	if req.Guest != nil {
+		system, denied = GuestPrompt(*req.Guest), disallowed+","+guestDisallowed
+	}
 	args := []string{
 		"-p",
 		"--output-format", "stream-json",
 		"--verbose",
 		"--permission-mode", "acceptEdits",
-		"--disallowedTools=" + disallowed,
+		"--disallowedTools=" + denied,
 		"--mcp-config", mcpConfig,
-		"--append-system-prompt", SystemPrompt,
+		"--append-system-prompt", system,
 	}
 	if req.Figma {
 		args = append(args, "--allowedTools="+allowed+","+FigmaTools)

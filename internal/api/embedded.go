@@ -69,6 +69,7 @@ func (s *Server) webEmbedded(api http.Handler) http.Handler {
 		o := originsOf(r)
 		return o.Preview, o.Parent
 	})
+	bridge := s.bridge()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if r.URL.Path == HealthPath {
@@ -90,6 +91,11 @@ func (s *Server) webEmbedded(api http.Handler) http.Handler {
 		if !s.Embed.Authorized(r) {
 			w.Header().Set("Cache-Control", "no-store")
 			writeErr(w, http.StatusForbidden, errors.New("this Vicent runs inside Brine: open it from Brine's Vicent tab"))
+			return
+		}
+		if isBridge(r.URL.Path) {
+			// Brine's server, not a page: no origins to check.
+			bridge.ServeHTTP(w, r)
 			return
 		}
 		o, err := embed.OriginsOf(r)

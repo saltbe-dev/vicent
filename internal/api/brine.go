@@ -1,0 +1,870 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/saltbe-dev/vicent/internal/agent"
+	"github.com/saltbe-dev/vicent/internal/devserver"
+	"github.com/saltbe-dev/vicent/internal/embed"
+	"github.com/saltbe-dev/vicent/internal/events"
+	"github.com/saltbe-dev/vicent/internal/gitx"
+	"github.com/saltbe-dev/vicent/internal/project"
+	"github.com/saltbe-dev/vicent/internal/shot"
+	"github.com/saltbe-dev/vicent/internal/state"
+	"github.com/saltbe-dev/vicent/internal/webapp"
+)
+
+// The bridge between a session of Brine and Vicent (docs/brine-embed.md,
+// "The bridge"). A session's app opens in Vicent as a copy; what is changed
+// here goes back when the person sends it, and enters the session's code
+// only after they accept it there. Code crosses as git bundles, and only
+// Brine's server calls these: its proxy answers 404 to a browser.
+
+// BridgePath is where the bridge is served, in the embedded mode only.
+const BridgePath = "/api/brine"
+
+// BridgeAPI is the bridge's version.
+const BridgeAPI = 1
+
+// MaxBundle is the largest bundle a session may send.
+var MaxBundle int64 = 1 << 30
+
+const maxMeta = 64 << 10
+
+func isBridge(p string) bool { return p == BridgePath || strings.HasPrefix(p, BridgePath+"/") }
+
+// bridge serves /api/brine. The secret was checked already. A browser
+// cannot be who asks: what a browser adds to a request by itself
+// (Sec-Fetch-*) or an Origin that is not Vicent's own page is answered as
+// Brine's proxy would, with 404.
+func (s *Server) bridge() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+BridgePath, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]int{"api": BridgeAPI})
+	})
+	mux.HandleFunc("POST "+BridgePath+"/projects", s.bridgeOpen)
+	mux.HandleFunc("GET "+BridgePath+"/projects/{id}", s.bridgeStatus)
+	mux.HandleFunc("GET "+BridgePath+"/projects/{id}/bundle", s.bridgeBundle)
+	mux.HandleFunc("POST "+BridgePath+"/projects/{id}/returned", s.bridgeReturned)
+	mux.HandleFunc("POST "+BridgePath+"/projects/{id}/frames", s.bridgeFrame)
+	mux.HandleFunc("POST "+BridgePath+"/projects/{id}/ask", s.bridgeAsk)
+	mux.HandleFunc("POST "+BridgePath+"/projects/{id}/cancel", s.cancel)
+	mux.HandleFunc("GET "+BridgePath+"/projects/{id}/frames/{fid}/shot", s.bridgeShot)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		h := r.Header
+		browser := h.Get("Sec-Fetch-Site") != "" || h.Get("Sec-Fetch-Mode") != "" || h.Get("Sec-Fetch-Dest") != ""
+		if o := h.Get("Origin"); o != "" && o != h.Get(embed.HeaderUIOrigin) {
+			browser = true
+		}
+		if browser {
+			writeErr(w, http.StatusNotFound, errors.New("not found"))
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == BridgePath+"/projects" {
+			s.working.Add(1)
+			defer s.working.Add(-1)
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// coded is an error Brine tells apart by a word.
+func coded(w http.ResponseWriter, status int, code, msg string, more ...map[string]any) {
+	out := map[string]any{"error": msg, "code": code}
+	for _, m := range more {
+		for k, v := range m {
+			out[k] = v
+		}
+	}
+	writeJSON(w, status, out)
+}
+
+// linked is a project that came from a session, by its id.
+func (s *Server) linked(w http.ResponseWriter, r *http.Request) (state.Project, bool) {
+	p, err := s.project(r.PathValue("id"))
+	if err == nil && p.Brine == nil {
+		err = state.ErrNoProject
+	}
+	if err != nil {
+		s.fail(w, err)
+		return p, false
+	}
+	return p, true
+}
+
+// bridgeMeta is what a session says about the copy it sends.
+type bridgeMeta struct {
+	Link    string   `json:"link"`
+	Name    string   `json:"name"`
+	Session string   `json:"session"`
+	Base    string   `json:"base"`
+	Dir     string   `json:"dir"`
+	Paths   []string `json:"paths"`
+	Missing []string `json:"missing"`
+	Replace bool     `json:"replace"`
+}
+
+var (
+	// envName is the name of a file of environment variables: all that is
+	// ever told about one.
+	envName = regexp.MustCompile(`^\.env[A-Za-z0-9._-]{0,60}$`)
+	spaces  = regexp.MustCompile(`\s+`)
+)
+
+func oneLine(s string, max int) string {
+	s = strings.TrimSpace(spaces.ReplaceAllString(strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == 0x2028 || r == 0x2029 || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
+			return ' '
+		}
+		return r
+	}, s), " "))
+	if r := []rune(s); len(r) > max {
+		s = string(r[:max-1]) + "…"
+	}
+	return s
+}
+
+// clean checks what came and puts it in order. What it keeps is shown to
+// a person or used as a path, so nothing passes as it came.
+func (m *bridgeMeta) clean() error {
+	if m.Link == "" || len(m.Link) > 300 || oneLine(m.Link, 300) != m.Link {
+		return errors.New("link: Brine's id for the session and the app is missing or not plain text")
+	}
+	if !gitx.IsCommit(m.Base) {
+		return errors.New("base: not a commit id")
+	}
+	m.Session = oneLine(m.Session, 80)
+	m.Dir = strings.Trim(m.Dir, "/")
+	if m.Dir == "." {
+		m.Dir = ""
+	}
+	if m.Dir != "" {
+		if len(m.Dir) > 300 || path.Clean(m.Dir) != m.Dir || strings.ContainsAny(m.Dir, "\\\x00") {
+			return errors.New("dir: the app's folder must be a plain path inside the repository")
+		}
+		for _, part := range strings.Split(m.Dir, "/") {
+			if part == ".." || part == "." || strings.EqualFold(part, ".git") || part == "node_modules" || oneLine(part, 300) != part {
+				return errors.New("dir: the app's folder must be a plain path inside the repository")
+			}
+		}
+	}
+	m.Name = oneLine(m.Name, 80)
+	if m.Name == "" {
+		m.Name = oneLine(path.Base(m.Dir), 80)
+	}
+	if m.Name == "" || m.Name == "." {
+		m.Name = m.Session
+	}
+	if m.Name == "" {
+		m.Name = "App"
+	}
+	if len(m.Paths) > 24 {
+		return errors.New("paths: at most 24 screens at once")
+	}
+	seen := map[string]bool{}
+	var paths []string
+	for _, p := range m.Paths {
+		f := project.Frame{ID: "x", Name: "x", Path: p, Width: 1440, Height: 900}
+		if project.ValidateFrame(f) != nil {
+			return errors.New("paths: a screen's path must start with one / and be a path of the app")
+		}
+		if !seen[p] {
+			seen[p] = true
+			paths = append(paths, p)
+		}
+	}
+	if len(paths) == 0 {
+		paths = []string{"/"}
+	}
+	m.Paths = paths
+	var missing []string
+	for _, n := range m.Missing {
+		if envName.MatchString(n) && len(missing) < 20 {
+			missing = append(missing, n)
+		}
+	}
+	m.Missing = missing
+	return nil
+}
+
+// readBridge reads the two parts of what a session sends: "meta", then
+// "bundle" into a file of Vicent's own. The caller removes the file.
+func (s *Server) readBridge(w http.ResponseWriter, r *http.Request) (bridgeMeta, string, error) {
+	var m bridgeMeta
+	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if mt != "multipart/form-data" {
+		return m, "", errors.New("send two parts: meta (JSON), then bundle")
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, MaxBundle+maxMeta+4096)
+	mr, err := r.MultipartReader()
+	if err != nil {
+		return m, "", err
+	}
+	part, err := mr.NextPart()
+	if err != nil || part.FormName() != "meta" {
+		return m, "", errors.New("the first part must be meta")
+	}
+	b, err := io.ReadAll(io.LimitReader(part, maxMeta+1))
+	if err != nil || len(b) > maxMeta {
+		return m, "", errors.New("meta is too large")
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return m, "", errors.New("meta is not JSON: " + err.Error())
+	}
+	if err := m.clean(); err != nil {
+		return m, "", err
+	}
+	part, err = mr.NextPart()
+	if err != nil || part.FormName() != "bundle" {
+		return m, "", errors.New("the second part must be bundle")
+	}
+	tmp := filepath.Join(filepath.Dir(s.Home), "incoming")
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		return m, "", err
+	}
+	f, err := os.CreateTemp(tmp, "bundle-*")
+	if err != nil {
+		return m, "", err
+	}
+	n, err := io.Copy(f, io.LimitReader(part, MaxBundle+1))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	var tooBig *http.MaxBytesError
+	if n > MaxBundle || errors.As(err, &tooBig) {
+		os.Remove(f.Name())
+		return m, "", errTooBig
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return m, "", err
+	}
+	return m, f.Name(), nil
+}
+
+var errTooBig = errors.New("this project is too large for Vicent to open")
+
+func sizeWords(n int64) string {
+	if n >= 1<<30 {
+		return strconv.FormatInt(n>>30, 10) + " GB"
+	}
+	return strconv.FormatInt(n>>20, 10) + " MB"
+}
+
+// bridgeOpen takes the copy of a session's app: a new project, or the one
+// this session and app already have, brought to the session's code. A
+// project with changes not yet sent is left as it is (409) unless the
+// person agreed to replace them.
+func (s *Server) bridgeOpen(w http.ResponseWriter, r *http.Request) {
+	m, bundle, err := s.readBridge(w, r)
+	if bundle != "" {
+		defer os.Remove(bundle)
+	}
+	switch {
+	case errors.Is(err, errTooBig):
+		coded(w, http.StatusRequestEntityTooLarge, "too-large", "This project is too large for Vicent to open: its history and files are more than "+sizeWords(MaxBundle)+".")
+		return
+	case err != nil:
+		coded(w, http.StatusBadRequest, "bad-request", err.Error())
+		return
+	}
+	unlock := lockProject("link\x00" + m.Link)
+	defer unlock()
+	ctx := r.Context()
+	if p, ok := s.Store.ByLink(m.Link); ok {
+		s.bridgeUpdate(ctx, w, p, m, bundle)
+		return
+	}
+	root := freeDir(s.Home, m.Name)
+	p, err := s.bridgeNew(ctx, root, m, bundle)
+	if err != nil {
+		_ = os.RemoveAll(root)
+		bridgeFail(w, err)
+		return
+	}
+	s.Hub.Publish(events.Event{Type: "projects"})
+	s.warm(p)
+	writeJSON(w, http.StatusCreated, map[string]string{"id": p.ID, "path": "/p/" + p.ID})
+}
+
+func bridgeFail(w http.ResponseWriter, err error) {
+	var bad gitx.ErrBundle
+	switch {
+	case errors.As(err, &bad):
+		coded(w, http.StatusUnprocessableEntity, "refused", upper(err.Error())+".")
+	case errors.Is(err, webapp.ErrNoApp):
+		coded(w, http.StatusUnprocessableEntity, "no-app", "There is no package.json in this folder of the session: Vicent opens web apps (Vite, Next.js, Astro…).")
+	case errors.Is(err, errBusy):
+		coded(w, http.StatusConflict, "busy", "The agent is working on this project in Vicent. Wait for it to finish, or stop it there.")
+	default:
+		coded(w, http.StatusInternalServerError, "failed", "Vicent could not open the session's code: "+err.Error())
+	}
+}
+
+func upper(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// take reads the bundle into root's repository and checks base's tree.
+func take(ctx context.Context, root, bundle, base string) error {
+	if err := gitx.Fetch(ctx, root, bundle, base); err != nil {
+		return err
+	}
+	return gitx.CheckTree(ctx, root, base)
+}
+
+// appDir is the app's folder in root, when the commit has an app there.
+func appDir(ctx context.Context, root string, m bridgeMeta) (string, error) {
+	if !gitx.Has(ctx, root, m.Base, path.Join(m.Dir, "package.json")) {
+		return "", webapp.ErrNoApp
+	}
+	return filepath.Join(root, filepath.FromSlash(m.Dir)), nil
+}
+
+// ownFiles are what Vicent writes in a session's app for itself: never
+// part of what goes back.
+func ownFiles(m bridgeMeta, hadConfig bool) []string {
+	own := []string{"node_modules/.vicent/", "*.vicent-tmp", project.File + ".tmp"}
+	if !hadConfig {
+		own = append(own, "/"+path.Join(m.Dir, project.File))
+	}
+	return own
+}
+
+func (s *Server) bridgeNew(ctx context.Context, root string, m bridgeMeta, bundle string) (state.Project, error) {
+	var none state.Project
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return none, err
+	}
+	if err := gitx.InitEmpty(ctx, root); err != nil {
+		return none, err
+	}
+	if err := take(ctx, root, bundle, m.Base); err != nil {
+		return none, err
+	}
+	dir, err := appDir(ctx, root, m)
+	if err != nil {
+		return none, err
+	}
+	hadConfig := gitx.Has(ctx, root, m.Base, path.Join(m.Dir, project.File))
+	if err := gitx.Exclude(root, ownFiles(m, hadConfig)...); err != nil {
+		return none, err
+	}
+	if err := gitx.Checkout(ctx, root, m.Base); err != nil {
+		return none, err
+	}
+	if err := gitx.CheckLinks(root); err != nil {
+		return none, err
+	}
+	if !hadConfig {
+		cfg := &project.Config{Version: 1, Name: m.Name, Dev: project.Dev{Command: []string{"npm", "run", "dev"}}, Frames: []project.Frame{}}
+		if app, err := webapp.Detect(root, dir); err == nil {
+			cfg.Dev.Command = app.Dev
+		}
+		for _, p := range m.Paths {
+			addScreen(cfg, "", p)
+		}
+		if err := project.Save(dir, cfg); err != nil {
+			return none, err
+		}
+	}
+	p, err := s.Store.AddLinked(m.Name, dir, root, state.Brine{Link: m.Link, Session: m.Session, Base: m.Base, App: m.Dir, Missing: m.Missing})
+	if err != nil {
+		return none, err
+	}
+	if g, err := gitx.Snapshot(root); err == nil {
+		_ = s.Store.SetGuard(p.ID, string(g))
+	}
+	return p, nil
+}
+
+// bridgeUpdate brings the project a session already has to the session's
+// code as it is now.
+func (s *Server) bridgeUpdate(ctx context.Context, w http.ResponseWriter, p state.Project, m bridgeMeta, bundle string) {
+	if s.running(p.ID) {
+		bridgeFail(w, errBusy)
+		return
+	}
+	if err := gitOK(p); err != nil {
+		s.fail(w, err)
+		return
+	}
+	unlock := lockProject(p.ID)
+	defer unlock()
+	root := p.Repo()
+	un, err := gitx.Since(ctx, root, p.Brine.Base)
+	if err != nil {
+		bridgeFail(w, err)
+		return
+	}
+	if un.Files > 0 && !m.Replace {
+		coded(w, http.StatusConflict, "unsent", "This app is open in Vicent with changes that were not sent to the session yet.",
+			map[string]any{"id": p.ID, "path": "/p/" + p.ID, "files": un.Files, "names": un.Names})
+		return
+	}
+	if err := take(ctx, root, bundle, m.Base); err != nil {
+		bridgeFail(w, err)
+		return
+	}
+	if _, err := appDir(ctx, root, m); err != nil {
+		bridgeFail(w, err)
+		return
+	}
+	// What is dropped is not lost: it is committed and kept under a name
+	// of Vicent's own, where a person who knows git can find it.
+	if _, err := gitx.Commit(ctx, root, "Changes made outside Vicent", ""); err != nil {
+		bridgeFail(w, err)
+		return
+	}
+	old, err := gitx.Head(ctx, root)
+	if err != nil {
+		bridgeFail(w, err)
+		return
+	}
+	if un.Files > 0 {
+		_ = gitx.Keep(ctx, root, old)
+	}
+	l := s.liveOf(p.ID)
+	if l != nil {
+		l.dev.Stop()
+	}
+	hadConfig := gitx.Has(ctx, root, m.Base, path.Join(m.Dir, project.File))
+	err = gitx.Exclude(root, ownFiles(m, hadConfig)...)
+	if err == nil {
+		err = gitx.Checkout(ctx, root, m.Base)
+	}
+	if err == nil {
+		if err = gitx.CheckLinks(root); err != nil {
+			// Back to what was there, which was checked when it came.
+			_ = gitx.Checkout(ctx, root, old)
+			_ = gitx.SetBase(ctx, root, p.Brine.Base)
+		}
+	}
+	if err != nil {
+		if l != nil {
+			l.dev.Start()
+		}
+		bridgeFail(w, err)
+		return
+	}
+	if !hadConfig {
+		if cfg, err := project.Load(p.Dir); err == nil {
+			changed := false
+			for _, path := range m.Paths {
+				changed = addScreen(cfg, "", path) || changed
+			}
+			if changed {
+				_ = project.Save(p.Dir, cfg)
+			}
+		}
+	}
+	_ = s.Store.SetBrine(p.ID, func(b *state.Brine) {
+		b.Base, b.Missing = m.Base, m.Missing
+		if m.Session != "" {
+			b.Session = m.Session
+		}
+	})
+	if g, err := gitx.Snapshot(root); err == nil {
+		_ = s.Store.SetGuard(p.ID, string(g))
+	}
+	if l != nil {
+		l.dev.Start()
+	}
+	s.Hub.Publish(events.Event{Type: "projects"})
+	s.Hub.Publish(events.Event{Type: "history", Project: p.ID})
+	s.Hub.Publish(events.Event{Type: "brine", Project: p.ID})
+	s.publishFrames(p.ID, p.Dir)
+	if cur, err := s.Store.Project(p.ID); err == nil {
+		s.warm(cur)
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"id": p.ID, "path": "/p/" + p.ID})
+}
+
+// warm starts installing and running the app right away, so that the
+// person finds it further along when the page opens. It gives way when
+// another project is in the middle of a request.
+func (s *Server) warm(p state.Project) {
+	if _, err := s.open(p); err != nil && s.Log != nil {
+		s.Log.Info("the session's app waits for the frames' port", "project", p.ID, "reason", err.Error())
+	}
+}
+
+// screenName is what a route is called on the canvas: "/" is Home,
+// "/settings/profile" is "Settings profile".
+func screenName(route string) string {
+	p, _, _ := strings.Cut(route, "?")
+	p, _, _ = strings.Cut(p, "#")
+	words := strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '-' || r == '_' || r == '.' })
+	if len(words) == 0 {
+		return "Home"
+	}
+	name := strings.Join(words, " ")
+	return oneLine(strings.ToUpper(name[:1])+name[1:], 80)
+}
+
+// addScreen puts a route on the canvas, unless a frame shows it already.
+// It reports whether it added one.
+func addScreen(cfg *project.Config, name, route string) bool {
+	for _, f := range cfg.Frames {
+		if f.Path == route {
+			return false
+		}
+	}
+	if name = oneLine(name, 80); name == "" {
+		name = screenName(route)
+	}
+	f := project.Frame{ID: freeID(cfg, name), Name: name, Path: route, Width: 1440, Height: 900}
+	if len(cfg.Frames) > 0 {
+		f.X, f.Y = cfg.NextSpot()
+	}
+	if project.ValidateFrame(f) != nil || len(cfg.Frames) >= 200 {
+		return false
+	}
+	cfg.Frames = append(cfg.Frames, f)
+	return true
+}
+
+// bridgeView is what Brine's server reads about a project.
+type bridgeView struct {
+	ID      string       `json:"id"`
+	Link    string       `json:"link"`
+	Session string       `json:"session"`
+	Base    string       `json:"base"`
+	Head    string       `json:"head"`
+	Busy    bool         `json:"busy"`
+	Dev     bridgeDev    `json:"dev"`
+	Unsent  gitx.Unsent  `json:"unsent"`
+	Frames  []screenView `json:"frames"`
+	Run     *lastRun     `json:"run"`
+}
+
+type bridgeDev struct {
+	State   string `json:"state"`
+	Message string `json:"message"`
+}
+
+type screenView struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// devWords says a dev server's state in a sentence.
+func devWords(st devserver.Status) string {
+	switch st.State {
+	case devserver.StateInstalling:
+		return "Installing the app's packages."
+	case devserver.StateStarting:
+		return "Starting the app."
+	case devserver.StateRunning:
+		return "The app is running."
+	case devserver.StateFailed:
+		return "The app did not start: " + st.Error
+	}
+	return "The app is not open in Vicent now."
+}
+
+func (s *Server) bridgeStatus(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.linked(w, r)
+	if !ok {
+		return
+	}
+	v := bridgeView{ID: p.ID, Link: p.Brine.Link, Session: p.Brine.Session, Base: p.Brine.Base, Frames: []screenView{},
+		Dev: bridgeDev{State: devserver.StateStopped}, Unsent: gitx.Unsent{Names: []string{}}}
+	if gitOK(p) == nil {
+		v.Head, _ = gitx.Head(r.Context(), p.Repo())
+		if un, err := gitx.Since(r.Context(), p.Repo(), p.Brine.Base); err == nil {
+			v.Unsent = un
+		}
+	}
+	if cfg, err := project.Load(p.Dir); err == nil {
+		for _, f := range cfg.Frames {
+			v.Frames = append(v.Frames, screenView{ID: f.ID, Name: f.Name, Path: f.Path})
+		}
+	}
+	if l := s.liveOf(p.ID); l != nil {
+		st := l.dev.Status()
+		v.Dev.State = st.State
+		l.mu.Lock()
+		v.Busy = l.run != nil
+		if l.last != nil {
+			last := *l.last
+			v.Run = &last
+		}
+		l.mu.Unlock()
+		v.Dev.Message = devWords(st)
+	} else {
+		v.Dev.Message = devWords(devserver.Status{})
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+// bridgeBundle answers the commits made in Vicent since the base, as a
+// git bundle. Changes not yet in a commit become one first.
+func (s *Server) bridgeBundle(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.linked(w, r)
+	if !ok {
+		return
+	}
+	if s.running(p.ID) {
+		bridgeFail(w, errBusy)
+		return
+	}
+	if err := gitOK(p); err != nil {
+		s.fail(w, err)
+		return
+	}
+	unlock := lockProject(p.ID)
+	defer unlock()
+	root := p.Repo()
+	if c, err := gitx.Commit(r.Context(), root, "Changes made outside Vicent", ""); err != nil {
+		bridgeFail(w, err)
+		return
+	} else if c != "" {
+		s.Hub.Publish(events.Event{Type: "history", Project: p.ID})
+	}
+	head, err := gitx.Head(r.Context(), root)
+	if err != nil {
+		bridgeFail(w, err)
+		return
+	}
+	w.Header().Set("X-Vicent-Head", head)
+	w.Header().Set("X-Vicent-Base", p.Brine.Base)
+	if head == p.Brine.Base {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	tmp := filepath.Join(filepath.Dir(s.Home), "incoming")
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		bridgeFail(w, err)
+		return
+	}
+	out := filepath.Join(tmp, "out-"+p.ID+"-"+strconv.FormatInt(time.Now().UnixNano(), 36)+".bundle")
+	defer os.Remove(out)
+	if err := gitx.Bundle(r.Context(), root, p.Brine.Base, out); err != nil {
+		bridgeFail(w, err)
+		return
+	}
+	f, err := os.Open(out)
+	if err != nil {
+		bridgeFail(w, err)
+		return
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err == nil {
+		w.Header().Set("Content-Length", strconv.FormatInt(st.Size(), 10))
+	}
+	w.Header().Set("Content-Type", "application/x-git-bundle")
+	_, _ = io.Copy(w, f)
+}
+
+// bridgeReturned records that the person accepted Vicent's changes in the
+// session, up to a commit: from there on, that is what both sides have.
+func (s *Server) bridgeReturned(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.linked(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Head string `json:"head"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if err := gitOK(p); err != nil {
+		s.fail(w, err)
+		return
+	}
+	unlock := lockProject(p.ID)
+	defer unlock()
+	root := p.Repo()
+	head, err := gitx.Head(r.Context(), root)
+	if err != nil {
+		bridgeFail(w, err)
+		return
+	}
+	if !gitx.Between(r.Context(), root, p.Brine.Base, in.Head, head) {
+		coded(w, http.StatusConflict, "not-sent", "head is not a commit Vicent sent for this project since its base.")
+		return
+	}
+	if err := gitx.SetBase(r.Context(), root, in.Head); err != nil {
+		bridgeFail(w, err)
+		return
+	}
+	if err := s.Store.SetBrine(p.ID, func(b *state.Brine) { b.Base, b.Returned = in.Head, time.Now().UTC() }); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.Hub.Publish(events.Event{Type: "brine", Project: p.ID, Data: "returned"})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "base": in.Head})
+}
+
+// bridgeFrame finds the frame that shows a screen of the app, or adds it.
+func (s *Server) bridgeFrame(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.linked(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Name string `json:"name"`
+		Path string `json:"path"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if project.ValidateFrame(project.Frame{ID: "x", Name: "x", Path: in.Path, Width: 1440, Height: 900}) != nil {
+		coded(w, http.StatusBadRequest, "bad-request", "path: a screen's path must start with one / and be a path of the app")
+		return
+	}
+	unlock := lockProject(p.ID)
+	defer unlock()
+	cfg, err := project.Load(p.Dir)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	status := http.StatusOK
+	if addScreen(cfg, in.Name, in.Path) {
+		if err := project.Save(p.Dir, cfg); err != nil {
+			s.fail(w, err)
+			return
+		}
+		status = http.StatusCreated
+		s.publishFrames(p.ID, p.Dir)
+	}
+	for _, f := range cfg.Frames {
+		if f.Path == in.Path {
+			writeJSON(w, status, screenView{ID: f.ID, Name: f.Name, Path: f.Path})
+			return
+		}
+	}
+	coded(w, http.StatusConflict, "full", "The canvas has as many frames as it can hold.")
+}
+
+// bridgeAsk gives the agent a request that came through Brine's own agent,
+// on the person's behalf.
+func (s *Server) bridgeAsk(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.linked(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Text  string `json:"text"`
+		Frame string `json:"frame"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		s.fail(w, err)
+		return
+	}
+	text := strings.TrimSpace(in.Text)
+	if text == "" || len(text) > 8000 {
+		coded(w, http.StatusBadRequest, "bad-request", "text: say what to change (at most 8000 characters)")
+		return
+	}
+	prompt := text
+	if in.Frame != "" {
+		cfg, err := project.Load(p.Dir)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		i := cfg.Find(in.Frame)
+		if i < 0 {
+			s.fail(w, project.ErrNoFrame)
+			return
+		}
+		f := cfg.Frames[i]
+		prompt = "About the frame " + strconv.Quote(f.Name) + " (" + f.ID + ", page " + f.Path + "):\n\n" + text
+	}
+	rn, err := s.begin(p, prompt, text, text, false)
+	switch {
+	case errors.Is(err, errBusy), errors.As(err, new(ErrOtherBusy)):
+		coded(w, http.StatusConflict, "busy", upper(err.Error()))
+		return
+	case err != nil:
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"run": lastRun{ID: rn.id, State: "running"}})
+}
+
+// bridgeShot is a picture of a frame as it is now.
+func (s *Server) bridgeShot(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.linked(w, r)
+	if !ok {
+		return
+	}
+	if s.Shooter == nil {
+		coded(w, http.StatusNotImplemented, "no-browser", "There is no browser where Vicent runs, so it cannot take a picture of a frame.")
+		return
+	}
+	cfg, err := project.Load(p.Dir)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	i := cfg.Find(r.PathValue("fid"))
+	if i < 0 {
+		s.fail(w, project.ErrNoFrame)
+		return
+	}
+	f := cfg.Frames[i]
+	l, err := s.open(p)
+	if err != nil {
+		if errors.As(err, new(ErrOtherBusy)) {
+			coded(w, http.StatusConflict, "busy", upper(err.Error()))
+			return
+		}
+		s.fail(w, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
+	if err := waitRunning(ctx, l.dev); err != nil {
+		coded(w, http.StatusConflict, "not-running", upper(err.Error()))
+		return
+	}
+	got, err := s.Shooter.Shoot(ctx, l.preview.Origin(), []shot.Frame{{ID: f.ID, Path: f.Path, Width: f.Width, Height: f.Height}})
+	if err != nil || len(got) != 1 {
+		if errors.Is(err, shot.ErrNoBrowser) {
+			coded(w, http.StatusNotImplemented, "no-browser", "There is no browser where Vicent runs, so it cannot take a picture of a frame.")
+			return
+		}
+		coded(w, http.StatusInternalServerError, "failed", "Vicent could not take the picture.")
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Content-Length", strconv.Itoa(len(got[0].PNG)))
+	_, _ = w.Write(got[0].PNG)
+}
+
+// guestOf is what the agent is told about a project that came from a
+// session.
+func guestOf(p state.Project) *agent.Guest {
+	if p.Brine == nil {
+		return nil
+	}
+	g := &agent.Guest{Session: p.Brine.Session, App: p.Brine.App}
+	if app, err := webapp.Detect(p.Repo(), p.Dir); err == nil {
+		g.Kind = app.Label
+	}
+	return g
+}

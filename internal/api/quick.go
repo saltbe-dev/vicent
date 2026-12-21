@@ -87,7 +87,7 @@ func (s *Server) quickEdit(w http.ResponseWriter, r *http.Request) {
 			if place == nil {
 				return "", quick.ErrNotDirect
 			}
-			return quick.Classes(p.Dir, *place, change)
+			return quick.Classes(p.Repo(), *place, change)
 		}
 	}
 	switch op := in.Op; op.Kind {
@@ -107,7 +107,7 @@ func (s *Server) quickEdit(w http.ResponseWriter, r *http.Request) {
 			if pk.El.Words == "" {
 				return "", quick.ErrNotDirect
 			}
-			return quick.Text(p.Dir, place, pk.El.Words, to)
+			return quick.Text(p.Repo(), place, pk.El.Words, to)
 		}
 	case "color":
 		list, err := tokens.Load(p.Dir)

@@ -21,6 +21,7 @@ import (
 	"github.com/saltbe-dev/vicent/internal/project"
 	"github.com/saltbe-dev/vicent/internal/state"
 	"github.com/saltbe-dev/vicent/internal/tokens"
+	"github.com/saltbe-dev/vicent/internal/webapp"
 )
 
 // live is an open project: its dev server, its preview, its agent run and
@@ -33,6 +34,7 @@ type live struct {
 
 	mu     sync.Mutex
 	run    *run
+	last   *lastRun
 	chat   []agent.Message
 	cfgMod time.Time
 	tokMod time.Time
@@ -234,14 +236,20 @@ func (s *Server) removeFolder(w http.ResponseWriter, r *http.Request) {
 type projectView struct {
 	state.Project
 	Allowed bool `json:"allowed"`
+	// From is the Brine session the project is a copy from.
+	From string `json:"from,omitempty"`
 }
 
 func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
 	out := []projectView{}
 	for _, p := range s.Store.Projects() {
 		_, err := folders.Check(s.Store.Folders(), p.Dir)
-		p.Session, p.Guard = "", ""
-		out = append(out, projectView{Project: p, Allowed: err == nil})
+		pv := projectView{Project: p, Allowed: err == nil}
+		if p.Brine != nil {
+			pv.From = p.Brine.Session
+		}
+		pv.Session, pv.Guard, pv.Brine, pv.Root = "", "", nil, ""
+		out = append(out, pv)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"projects": out})
 }
@@ -383,6 +391,42 @@ type view struct {
 	Run      *runView         `json:"run,omitempty"`
 	Presets  []project.Preset `json:"presets"`
 	Tampered bool             `json:"tampered,omitempty"`
+	// Brine is set for the copy of a session's app.
+	Brine *linkView `json:"brine,omitempty"`
+}
+
+// linkView is what the page shows about where a project came from.
+type linkView struct {
+	Session string      `json:"session"`
+	Unsent  gitx.Unsent `json:"unsent"`
+	// Missing are names of settings files the app expects that did not come.
+	Missing  []string   `json:"missing"`
+	Returned *time.Time `json:"returned,omitempty"`
+	// App is what serves it ("Next.js"), when Vicent knows.
+	App string `json:"app,omitempty"`
+	// Direct: elements carry their place in the source, so a click's worth
+	// of change is written at once. Without it such changes go to the agent.
+	Direct bool `json:"direct"`
+}
+
+func (s *Server) linkOf(ctx context.Context, p state.Project) *linkView {
+	if p.Brine == nil {
+		return nil
+	}
+	v := &linkView{Session: p.Brine.Session, Missing: nonNil(p.Brine.Missing), Unsent: gitx.Unsent{Names: []string{}}}
+	if !p.Brine.Returned.IsZero() {
+		t := p.Brine.Returned
+		v.Returned = &t
+	}
+	if gitOK(p) == nil {
+		if un, err := gitx.Since(ctx, p.Repo(), p.Brine.Base); err == nil {
+			v.Unsent = un
+		}
+	}
+	if app, err := webapp.Detect(p.Repo(), p.Dir); err == nil {
+		v.App, v.Direct = app.Label, app.Wrapped
+	}
+	return v
 }
 
 func (s *Server) viewOf(r *http.Request, p state.Project) (view, error) {
@@ -392,7 +436,8 @@ func (s *Server) viewOf(r *http.Request, p state.Project) (view, error) {
 	}
 	v := view{Project: p, Config: cfg, Presets: project.Presets, Dev: devserver.Status{State: devserver.StateStopped}}
 	v.Tampered = gitOK(p) != nil
-	v.Project.Session, v.Project.Guard = "", ""
+	v.Brine = s.linkOf(r.Context(), p)
+	v.Project.Session, v.Project.Guard, v.Project.Brine, v.Project.Root = "", "", nil, ""
 	s.mu.Lock()
 	l := s.live[p.ID]
 	s.mu.Unlock()
@@ -485,12 +530,48 @@ func (s *Server) open(p state.Project) (*live, error) {
 		st.Log = nil
 		s.Hub.Publish(events.Event{Type: "dev", Project: p.ID, Data: st})
 	}, OnInstalled: func() { s.keepInstall(p) }}
+	s.guestDev(l.dev, p)
 	s.live[p.ID] = l
 	l.dev.Start()
 	if s.Shared != nil {
 		s.Hub.Publish(events.Event{Type: "open", Data: map[string]string{"project": p.ID, "name": p.Name}})
 	}
 	return l, nil
+}
+
+// guestDev sets a dev server up for an app Vicent did not make: its own
+// package manager, a workspace's top to install in, the port given the way
+// its tool takes it. The copy of a session's app is always started this
+// way (unless it brought a vicent.json of its own); any other project
+// keeps its vicent.json's command, and gets only the package manager.
+func (s *Server) guestDev(d *devserver.Server, p state.Project) {
+	root := p.Repo()
+	app, err := webapp.Detect(root, p.Dir)
+	if p.Brine != nil {
+		d.Stamp = true
+		own := false
+		if rel, rerr := filepath.Rel(root, filepath.Join(p.Dir, project.File)); rerr == nil {
+			own = gitx.Tracked(context.Background(), root, filepath.ToSlash(rel))
+		}
+		if err != nil && !own {
+			d.Prepare = func() error { return err }
+			return
+		}
+		if !own {
+			d.Command, d.Env, d.Port = app.Dev, app.Env, 0
+		}
+	}
+	if err != nil {
+		return
+	}
+	if p.Brine != nil || app.Manager != "npm" || app.InstallDir != p.Dir {
+		d.Installs, d.InstallDir = app.Install, app.InstallDir
+	}
+	for _, a := range d.Command {
+		if a == webapp.ViteConfig {
+			d.Prepare = func() error { return webapp.WriteViteConfig(root, p.Dir) }
+		}
+	}
 }
 
 // ErrOtherBusy is another project still working when this one asks for the
@@ -585,7 +666,7 @@ func (s *Server) trustProject(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	g, err := gitx.Snapshot(p.Dir)
+	g, err := gitx.Snapshot(p.Repo())
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -665,6 +746,10 @@ func (s *Server) keepInstall(p state.Project) {
 		return
 	}
 	ctx := context.Background()
+	if p.Brine != nil {
+		s.undoInstall(ctx, p)
+		return
+	}
 	changed, err := gitx.Changed(ctx, p.Dir)
 	if err != nil || len(changed) == 0 {
 		return
@@ -682,6 +767,38 @@ func (s *Server) keepInstall(p state.Project) {
 	}
 	if _, err := gitx.Commit(ctx, p.Dir, "Install packages", ""); err == nil {
 		s.Hub.Publish(events.Event{Type: "history", Project: p.ID})
+	}
+}
+
+// undoInstall takes back what installing the packages wrote in the copy
+// of a session's app: a lockfile it changed goes back to what the session
+// has, one it made is kept out of git. An install is Vicent's own need,
+// never a change to send.
+func (s *Server) undoInstall(ctx context.Context, p state.Project) {
+	root := p.Repo()
+	changed, err := gitx.Changed(ctx, root)
+	if err != nil {
+		return
+	}
+	excluded := false
+	for _, f := range changed {
+		lock := false
+		for _, name := range webapp.AllLockfiles {
+			lock = lock || filepath.Base(f) == name
+		}
+		if !lock {
+			continue
+		}
+		if gitx.Tracked(ctx, root, f) {
+			_ = gitx.Restore(ctx, root, f)
+		} else if gitx.Exclude(root, "/"+f) == nil {
+			excluded = true
+		}
+	}
+	if excluded {
+		if g, err := gitx.Snapshot(root); err == nil {
+			_ = s.Store.SetGuard(p.ID, string(g))
+		}
 	}
 }
 

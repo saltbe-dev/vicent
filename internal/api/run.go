@@ -69,33 +69,11 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 // start runs the agent on a request in the background, one at a time per
 // project, and answers with the run.
 func (s *Server) start(w http.ResponseWriter, p state.Project, prompt, title, shown string, figma bool, extra ...map[string]any) {
-	if err := gitOK(p); err != nil {
-		s.fail(w, err)
-		return
-	}
-	l, err := s.open(p)
+	rn, err := s.begin(p, prompt, title, shown, figma)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), RunTimeout)
-	b := make([]byte, 6)
-	_, _ = rand.Read(b)
-	rn := &run{id: hex.EncodeToString(b), title: title, started: time.Now().UTC(), cancel: cancel}
-	l.mu.Lock()
-	if l.run != nil {
-		l.mu.Unlock()
-		cancel()
-		s.fail(w, errBusy)
-		return
-	}
-	l.run = rn
-	l.mu.Unlock()
-	user := agent.Message{Kind: "user", Text: shown, At: time.Now().UTC()}
-	l.addMessage(user)
-	s.Hub.Publish(events.Event{Type: "message", Project: p.ID, Data: user})
-	s.Hub.Publish(events.Event{Type: "run", Project: p.ID, Data: map[string]any{"state": "running", "run": rn.view()}})
-	go s.execute(ctx, l, p, rn, prompt, figma)
 	if len(extra) > 0 {
 		out := map[string]any{"run": rn.view()}
 		for k, v := range extra[0] {
@@ -105,6 +83,46 @@ func (s *Server) start(w http.ResponseWriter, p state.Project, prompt, title, sh
 		return
 	}
 	writeJSON(w, http.StatusAccepted, rn.view())
+}
+
+// begin starts the agent on a request, unless it is already working on
+// the project.
+func (s *Server) begin(p state.Project, prompt, title, shown string, figma bool) (*run, error) {
+	if err := gitOK(p); err != nil {
+		return nil, err
+	}
+	l, err := s.open(p)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), RunTimeout)
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	rn := &run{id: hex.EncodeToString(b), title: title, started: time.Now().UTC(), cancel: cancel}
+	l.mu.Lock()
+	if l.run != nil {
+		l.mu.Unlock()
+		cancel()
+		return nil, errBusy
+	}
+	l.run = rn
+	l.last = &lastRun{ID: rn.id, State: "running"}
+	l.mu.Unlock()
+	user := agent.Message{Kind: "user", Text: shown, At: time.Now().UTC()}
+	l.addMessage(user)
+	s.Hub.Publish(events.Event{Type: "message", Project: p.ID, Data: user})
+	s.Hub.Publish(events.Event{Type: "run", Project: p.ID, Data: map[string]any{"state": "running", "run": rn.view()}})
+	go s.execute(ctx, l, p, rn, prompt, figma)
+	return rn, nil
+}
+
+// lastRun is how a project's latest request went, for who asked it from
+// outside the page (Brine's agent).
+type lastRun struct {
+	ID    string `json:"id"`
+	State string `json:"state"` // running, done, cancelled, error
+	// Reply is what the agent said at the end, or what went wrong.
+	Reply string `json:"reply"`
 }
 
 // importFigma builds a new frame from a frame in a Figma file, through
@@ -216,9 +234,16 @@ func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run,
 		l.addMessage(m)
 		s.Hub.Publish(events.Event{Type: "message", Project: p.ID, Data: m})
 	}
+	reply := ""
 	end := func(state string, commit string, err error) {
 		l.mu.Lock()
 		l.run = nil
+		if l.last != nil && l.last.ID == rn.id {
+			l.last.State, l.last.Reply = state, reply
+			if err != nil {
+				l.last.Reply = err.Error()
+			}
+		}
 		l.mu.Unlock()
 		data := map[string]any{"state": state, "run": rn.view()}
 		if commit != "" {
@@ -234,8 +259,8 @@ func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run,
 	unlock := lockProject(p.ID)
 	// Changes made outside Vicent (an editor) become their own step first,
 	// so this request's undo undoes only this request.
-	if dirty, err := gitx.Dirty(ctx, p.Dir); err == nil && dirty {
-		if _, err := gitx.Commit(ctx, p.Dir, "Changes made outside Vicent", ""); err != nil {
+	if dirty, err := gitx.Dirty(ctx, p.Repo()); err == nil && dirty {
+		if _, err := gitx.Commit(ctx, p.Repo(), "Changes made outside Vicent", ""); err != nil {
 			unlock()
 			end("error", "", err)
 			return
@@ -243,12 +268,16 @@ func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run,
 	}
 	unlock()
 	cur, _ := s.Store.Project(p.ID)
-	res, err := s.Runner.Run(ctx, agent.Request{ProjectID: p.ID, Dir: p.Dir, Prompt: prompt, Session: cur.Session, Figma: figma, Screen: screenNamer(p.Dir)}, emit)
+	res, err := s.Runner.Run(ctx, agent.Request{ProjectID: p.ID, Dir: p.Repo(), Prompt: prompt, Session: cur.Session, Figma: figma, Screen: screenNamer(p.Dir), Guest: guestOf(cur)}, emit)
 	if res.Session != "" {
 		_ = s.Store.SetSession(p.ID, res.Session)
 	}
 	unlock = lockProject(p.ID)
 	defer unlock()
+	// The fingerprint Vicent itself may have renewed meanwhile (an install).
+	if now, err := s.Store.Project(p.ID); err == nil {
+		p.Guard = now.Guard
+	}
 	// Whatever happened, what the agent wrote is kept as one step (an
 	// interrupted request can be undone like any other), unless .git
 	// changed: then git does not run at all.
@@ -260,7 +289,7 @@ func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run,
 	if err != nil {
 		title += " (stopped)"
 	}
-	commit, cerr := gitx.Commit(context.Background(), p.Dir, title, "Request:\n"+prompt)
+	commit, cerr := gitx.Commit(context.Background(), p.Repo(), title, "Request:\n"+prompt)
 	switch {
 	case errors.Is(err, context.Canceled):
 		end("cancelled", commit, nil)
@@ -350,7 +379,7 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	list, err := gitx.Log(r.Context(), p.Dir, 100)
+	list, err := gitx.Log(r.Context(), p.Repo(), 100)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -382,7 +411,7 @@ func (s *Server) undo(w http.ResponseWriter, r *http.Request) {
 	}
 	unlock := lockProject(p.ID)
 	defer unlock()
-	c, err := gitx.Revert(r.Context(), p.Dir, in.Commit)
+	c, err := gitx.Revert(r.Context(), p.Repo(), in.Commit)
 	if err != nil {
 		s.fail(w, err)
 		return

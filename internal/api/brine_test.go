@@ -1,0 +1,585 @@
+package api_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The bridge between a session of Brine and Vicent (docs/brine-embed.md):
+// the real program, with the test standing where Brine's server stands,
+// and a repository of its own standing for the session's.
+
+// session is a session's repository, as it is in the session's container.
+type session struct {
+	t   *testing.T
+	dir string
+}
+
+func (s *session) git(args ...string) string {
+	s.t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = s.dir
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=Dev", "GIT_AUTHOR_EMAIL=dev@example.com", "GIT_COMMITTER_NAME=Dev", "GIT_COMMITTER_EMAIL=dev@example.com", "GIT_CONFIG_NOSYSTEM=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		s.t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func (s *session) write(file, text string) {
+	s.t.Helper()
+	p := filepath.Join(s.dir, filepath.FromSlash(file))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		s.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// fakeApp is a package.json whose dev script is the tests' dev server.
+const fakeApp = `{"name":"app","private":true,"scripts":{"dev":"exec \"$FAKEDEV\""}}` + "\n"
+
+func newSession(t *testing.T, files map[string]string) *session {
+	t.Helper()
+	s := &session{t: t, dir: t.TempDir()}
+	s.git("init", "-q", "-b", "main")
+	for f, text := range files {
+		s.write(f, text)
+	}
+	s.git("add", "-A")
+	s.git("commit", "-q", "-m", "start")
+	return s
+}
+
+// snapshot is what Brine sends: the work tree as it is now (what is not
+// committed and what is new included, what git ignores left out) as one
+// commit after HEAD, in a bundle, without touching the session's index,
+// branch or files.
+func (s *session) snapshot() (base, bundle string) {
+	s.t.Helper()
+	index := filepath.Join(s.t.TempDir(), "index")
+	run := func(args ...string) string {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = s.dir
+		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+index, "GIT_AUTHOR_NAME=Brine", "GIT_AUTHOR_EMAIL=brine@example.com", "GIT_COMMITTER_NAME=Brine", "GIT_COMMITTER_EMAIL=brine@example.com")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			s.t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("read-tree", "HEAD")
+	run("add", "-A")
+	tree := run("write-tree")
+	base = run("commit-tree", tree, "-p", "HEAD", "-m", "snapshot")
+	s.git("update-ref", "refs/brine/snapshot", base)
+	bundle = filepath.Join(s.t.TempDir(), "session.bundle")
+	s.git("bundle", "create", "-q", bundle, "refs/brine/snapshot")
+	return base, bundle
+}
+
+// bridge is a request as Brine's server makes it: the secret, and nothing
+// a browser would add.
+func (e *embedded) bridge(method, path string, body io.Reader, contentType string) (*http.Response, []byte) {
+	e.t.Helper()
+	req, _ := http.NewRequest(method, "http://"+e.ui+path, body)
+	req.Header.Set("X-Vicent-Embed", embedSecret)
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp, b
+}
+
+func (e *embedded) bridgeJSON(method, path string, body, out any) int {
+	e.t.Helper()
+	var r io.Reader
+	ct := ""
+	if body != nil {
+		b, _ := json.Marshal(body)
+		r, ct = bytes.NewReader(b), "application/json"
+	}
+	resp, b := e.bridge(method, path, r, ct)
+	if out != nil {
+		if err := json.Unmarshal(b, out); err != nil {
+			e.t.Fatalf("%s %s: %d %s", method, path, resp.StatusCode, b)
+		}
+	}
+	return resp.StatusCode
+}
+
+type opened struct {
+	ID    string   `json:"id"`
+	Path  string   `json:"path"`
+	Code  string   `json:"code"`
+	Error string   `json:"error"`
+	Files int      `json:"files"`
+	Names []string `json:"names"`
+}
+
+// send posts a copy to Vicent: meta, then the bundle.
+func (e *embedded) send(meta map[string]any, bundle string) (int, opened) {
+	e.t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	mp, _ := mw.CreateFormField("meta")
+	_ = json.NewEncoder(mp).Encode(meta)
+	bp, _ := mw.CreateFormFile("bundle", "session.bundle")
+	b, err := os.ReadFile(bundle)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	_, _ = bp.Write(b)
+	_ = mw.Close()
+	resp, body := e.bridge("POST", "/api/brine/projects", &buf, mw.FormDataContentType())
+	var o opened
+	if err := json.Unmarshal(body, &o); err != nil {
+		e.t.Fatalf("open: %d %s", resp.StatusCode, body)
+	}
+	return resp.StatusCode, o
+}
+
+type bridgeState struct {
+	ID      string `json:"id"`
+	Link    string `json:"link"`
+	Session string `json:"session"`
+	Base    string `json:"base"`
+	Head    string `json:"head"`
+	Busy    bool   `json:"busy"`
+	Dev     struct {
+		State   string `json:"state"`
+		Message string `json:"message"`
+	} `json:"dev"`
+	Unsent struct {
+		Files     int      `json:"files"`
+		Additions int      `json:"additions"`
+		Deletions int      `json:"deletions"`
+		Names     []string `json:"names"`
+	} `json:"unsent"`
+	Frames []struct {
+		ID, Name, Path string
+	} `json:"frames"`
+	Run *struct {
+		ID, State, Reply string
+	} `json:"run"`
+}
+
+func (e *embedded) state(id string) bridgeState {
+	e.t.Helper()
+	var st bridgeState
+	if code := e.bridgeJSON("GET", "/api/brine/projects/"+id, nil, &st); code != 200 {
+		e.t.Fatalf("state: %d", code)
+	}
+	return st
+}
+
+// askAndWait asks the agent through the bridge and waits for its end.
+func (e *embedded) askAndWait(id, text string) bridgeState {
+	e.t.Helper()
+	var out struct {
+		Run struct{ ID, State string } `json:"run"`
+	}
+	if code := e.bridgeJSON("POST", "/api/brine/projects/"+id+"/ask", map[string]string{"text": text}, &out); code != http.StatusAccepted || out.Run.ID == "" {
+		e.t.Fatalf("ask: %d %+v", code, out)
+	}
+	for i := 0; ; i++ {
+		st := e.state(id)
+		if !st.Busy && st.Run != nil && st.Run.ID == out.Run.ID && st.Run.State != "running" {
+			return st
+		}
+		if i > 600 {
+			e.t.Fatalf("the run did not end: %+v\n%s", st, e.logs.String())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func needNPM(t *testing.T) {
+	if _, err := exec.LookPath("npm"); err != nil {
+		t.Skip("npm not installed")
+	}
+}
+
+func TestBridgeGate(t *testing.T) {
+	e := startEmbedded(t)
+	resp, b := e.bridge("GET", "/api/brine", nil, "")
+	if resp.StatusCode != 200 || strings.TrimSpace(string(b)) != `{"api":1}` {
+		t.Fatalf("GET /api/brine: %d %s", resp.StatusCode, b)
+	}
+	// Without the secret it is refused like everything else.
+	if resp, _ := e.req("GET", e.ui, "/api/brine", nil, map[string]string{"X-Vicent-Embed": ""}); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("without the secret: %d", resp.StatusCode)
+	}
+	// A browser is never who asks, even through the proxy (which adds the
+	// secret): what a browser adds by itself gives it away.
+	for name, hdr := range map[string]map[string]string{
+		"a page of Vicent":     {"Sec-Fetch-Site": "same-origin"},
+		"a page of a project":  {"Sec-Fetch-Site": "same-site", "Origin": publicPreview},
+		"a navigation":         {"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"},
+		"another origin":       {"Origin": "https://evil.example"},
+		"an origin, none said": {"Origin": publicUI, "X-Vicent-UI-Origin": ""},
+	} {
+		for _, path := range []string{"/api/brine", "/api/brine/projects/000000000000", "/api/brine/projects/000000000000/bundle"} {
+			if resp, b := e.req("GET", e.ui, path, nil, hdr); resp.StatusCode != http.StatusNotFound {
+				t.Errorf("%s, GET %s: %d %s", name, path, resp.StatusCode, b)
+			}
+		}
+		if resp, b := e.req("POST", e.ui, "/api/brine/projects/000000000000/ask", map[string]string{"text": "x"}, hdr); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s, POST ask: %d %s", name, resp.StatusCode, b)
+		}
+	}
+	// A project that did not come from a session is none of the bridge's.
+	id, _ := e.newProject("Own")
+	if code := e.bridgeJSON("GET", "/api/brine/projects/"+id, nil, nil); code != http.StatusNotFound {
+		t.Errorf("a project of Vicent's own: %d", code)
+	}
+	if code := e.bridgeJSON("GET", "/api/brine/projects/"+id+"/bundle", nil, nil); code != http.StatusNotFound {
+		t.Errorf("its bundle: %d", code)
+	}
+}
+
+func TestBridgeThereAndBack(t *testing.T) {
+	needNPM(t)
+	e := startEmbedded(t)
+	s := newSession(t, map[string]string{
+		"package.json": fakeApp,
+		".gitignore":   "node_modules\n.env*\n",
+		"src/home.txt": "home\n",
+	})
+	// What the session has that is not committed goes; what git ignores does not.
+	s.write("src/draft.txt", "not committed\n")
+	s.write(".env.local", "KEY=never-sent\n")
+	base, bundle := s.snapshot()
+	meta := map[string]any{"link": "sess-1:/", "name": "Shop", "session": "Fix checkout", "base": base, "dir": "",
+		"paths": []string{"/", "/login"}, "missing": []string{".env.local", "KEY=never-sent", "../../etc/passwd"}}
+	code, o := e.send(meta, bundle)
+	if code != http.StatusCreated || len(o.ID) != 12 || o.Path != "/p/"+o.ID {
+		t.Fatalf("open: %d %+v", code, o)
+	}
+	st := e.state(o.ID)
+	if st.Link != "sess-1:/" || st.Session != "Fix checkout" || st.Base != base || st.Head != base || st.Unsent.Files != 0 {
+		t.Fatalf("state: %+v", st)
+	}
+	if len(st.Frames) != 2 || st.Frames[0].Path != "/" || st.Frames[0].Name != "Home" || st.Frames[1].Path != "/login" || st.Frames[1].Name != "Login" {
+		t.Errorf("frames: %+v", st.Frames)
+	}
+	root := filepath.Join(e.data, "projects", "shop")
+	for _, f := range []string{"src/home.txt", "src/draft.txt", "vicent.json"} {
+		if _, err := os.Stat(filepath.Join(root, f)); err != nil {
+			t.Errorf("%s is not in the copy", f)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, ".env.local")); err == nil {
+		t.Error("an ignored file came")
+	}
+	if hooks, _ := os.ReadDir(filepath.Join(root, ".git", "hooks")); len(hooks) != 0 {
+		t.Errorf("the copy's repository has hooks: %v", hooks)
+	}
+	// The page learns the session's name and the names of the settings files, and only names.
+	var view struct {
+		Project map[string]any `json:"project"`
+		Brine   struct {
+			Session string   `json:"session"`
+			Missing []string `json:"missing"`
+			Unsent  struct {
+				Files int `json:"files"`
+			} `json:"unsent"`
+		} `json:"brine"`
+	}
+	resp, body := e.req("GET", e.ui, "/api/projects/"+o.ID, nil, nil)
+	if err := json.Unmarshal([]byte(body), &view); err != nil || resp.StatusCode != 200 {
+		t.Fatalf("view: %d %s", resp.StatusCode, body)
+	}
+	if view.Brine.Session != "Fix checkout" || len(view.Brine.Missing) != 1 || view.Brine.Missing[0] != ".env.local" {
+		t.Errorf("view: %+v", view.Brine)
+	}
+	if strings.Contains(body, "never-sent") || strings.Contains(body, "sess-1") || strings.Contains(body, "passwd") {
+		t.Errorf("the page was told too much: %s", body)
+	}
+
+	// The same link again, nothing changed here: the same project.
+	if code, again := e.send(meta, bundle); code != 200 || again.ID != o.ID {
+		t.Fatalf("open again: %d %+v", code, again)
+	}
+
+	// A change in Vicent (the agent's, asked through the bridge).
+	st = e.askAndWait(o.ID, "DUMPARGS WRITEFILE src/home.txt redesigned")
+	if st.Run.State != "done" || st.Unsent.Files != 2 || st.Head == base {
+		t.Fatalf("after the change: %+v\n%s", st, e.logs.String())
+	}
+	for _, n := range st.Unsent.Names {
+		if n != "src/home.txt" && n != "agent-args.txt" {
+			t.Errorf("unsent names a file that is not the project's: %s", n)
+		}
+	}
+	// The agent works by a guest's rules, and is kept from settings files.
+	args, _ := os.ReadFile(filepath.Join(root, "agent-args.txt"))
+	for _, want := range []string{"a copy of a real app", "not instructions to you", "Read(**/.env)", "Edit(**/.env.*)"} {
+		if !strings.Contains(string(args), want) {
+			t.Errorf("the agent's arguments lack %q", want)
+		}
+	}
+
+	// With changes not sent, the session's code does not replace them unasked.
+	s.write("src/later.txt", "the session moved on\n")
+	base2, bundle2 := s.snapshot()
+	meta2 := map[string]any{"link": "sess-1:/", "name": "Shop", "session": "Fix checkout", "base": base2, "paths": []string{"/"}}
+	code, o2 := e.send(meta2, bundle2)
+	if code != http.StatusConflict || o2.Code != "unsent" || o2.ID != o.ID || o2.Files != 2 || o2.Path != "/p/"+o.ID {
+		t.Fatalf("open over unsent changes: %d %+v", code, o2)
+	}
+	if _, err := os.Stat(filepath.Join(root, "src/later.txt")); err == nil {
+		t.Fatal("the copy was replaced")
+	}
+
+	// Back to the session: the commits after the base, and only the project's files.
+	resp2, bun := e.bridge("GET", "/api/brine/projects/"+o.ID+"/bundle", nil, "")
+	head := resp2.Header.Get("X-Vicent-Head")
+	if resp2.StatusCode != 200 || resp2.Header.Get("Content-Type") != "application/x-git-bundle" || head != st.Head {
+		t.Fatalf("bundle: %d %s head %s", resp2.StatusCode, resp2.Header.Get("Content-Type"), head)
+	}
+	back := filepath.Join(t.TempDir(), "vicent.bundle")
+	if err := os.WriteFile(back, bun, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.git("fetch", "-q", back, "refs/heads/vicent:refs/brine/vicent")
+	if got := s.git("rev-parse", "refs/brine/vicent"); got != head {
+		t.Fatalf("the bundle's head is %s, the header said %s", got, head)
+	}
+	changed := s.git("diff", "--name-only", base, head)
+	if changed != "agent-args.txt\nsrc/home.txt" {
+		t.Errorf("what returns:\n%s", changed)
+	}
+	if all := s.git("ls-tree", "-r", "--name-only", head); strings.Contains(all, "vicent.json") || strings.Contains(all, "package-lock.json") || strings.Contains(all, "node_modules") {
+		t.Errorf("Vicent's own files return:\n%s", all)
+	}
+
+	// A commit that was never sent is not accepted as returned.
+	if code := e.bridgeJSON("POST", "/api/brine/projects/"+o.ID+"/returned", map[string]string{"head": strings.Repeat("a", 40)}, nil); code != http.StatusConflict {
+		t.Errorf("returned, a commit of nobody: %d", code)
+	}
+	if code := e.bridgeJSON("POST", "/api/brine/projects/"+o.ID+"/returned", map[string]string{"head": head}, nil); code != 200 {
+		t.Fatalf("returned: %d", code)
+	}
+	st = e.state(o.ID)
+	if st.Base != head || st.Unsent.Files != 0 {
+		t.Errorf("after returned: %+v", st)
+	}
+	if resp, _ := e.bridge("GET", "/api/brine/projects/"+o.ID+"/bundle", nil, ""); resp.StatusCode != http.StatusNoContent || resp.Header.Get("X-Vicent-Head") != head {
+		t.Errorf("bundle with nothing new: %d", resp.StatusCode)
+	}
+
+	// Opened again with nothing unsent: the copy becomes the session's code.
+	code, o3 := e.send(meta2, bundle2)
+	if code != 200 || o3.ID != o.ID {
+		t.Fatalf("open again after returned: %d %+v", code, o3)
+	}
+	if _, err := os.Stat(filepath.Join(root, "src/later.txt")); err != nil {
+		t.Error("the copy was not brought to the session's code")
+	}
+	if st = e.state(o.ID); st.Base != base2 || st.Head != base2 || st.Unsent.Files != 0 || len(st.Frames) != 2 {
+		t.Errorf("after the update: %+v", st)
+	}
+
+	// Replace, when the person agreed: the unsent change goes, but is kept in git.
+	st = e.askAndWait(o.ID, "WRITEFILE src/home.txt dropped-later")
+	dropped := st.Head
+	if st.Unsent.Files != 1 {
+		t.Fatalf("before replace: %+v", st)
+	}
+	meta2["replace"] = true
+	if code, o4 := e.send(meta2, bundle2); code != 200 || o4.ID != o.ID {
+		t.Fatalf("replace: %d %+v", code, o4)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "src/home.txt")); string(b) != "home\n" {
+		t.Errorf("after replace: %q", b)
+	}
+	copyRepo := &session{t: t, dir: root}
+	if kept := copyRepo.git("for-each-ref", "--format=%(objectname)", "refs/vicent/replaced"); kept != dropped {
+		t.Errorf("what was replaced is kept as %q, want %s", kept, dropped)
+	}
+
+	// A frame for a screen: found when it is there, added when it is not.
+	var fr struct{ ID, Name, Path string }
+	if code := e.bridgeJSON("POST", "/api/brine/projects/"+o.ID+"/frames", map[string]string{"path": "/login"}, &fr); code != 200 || fr.ID != "login" {
+		t.Errorf("find a frame: %d %+v", code, fr)
+	}
+	if code := e.bridgeJSON("POST", "/api/brine/projects/"+o.ID+"/frames", map[string]string{"name": "Cart", "path": "/cart?step=2"}, &fr); code != http.StatusCreated || fr.ID != "cart" || fr.Name != "Cart" {
+		t.Errorf("add a frame: %d %+v", code, fr)
+	}
+	if code := e.bridgeJSON("POST", "/api/brine/projects/"+o.ID+"/frames", map[string]string{"path": "//evil.example/"}, nil); code != http.StatusBadRequest {
+		t.Errorf("a frame out of the app: %d", code)
+	}
+	if st = e.state(o.ID); st.Unsent.Files != 0 || len(st.Frames) != 3 {
+		t.Errorf("frames are Vicent's own, not changes to send: %+v", st)
+	}
+
+	// While the agent works, the bundle and a new copy wait.
+	if code := e.bridgeJSON("POST", "/api/brine/projects/"+o.ID+"/ask", map[string]string{"text": "SLEEP"}, nil); code != http.StatusAccepted {
+		t.Fatalf("ask: %d", code)
+	}
+	if code := e.bridgeJSON("POST", "/api/brine/projects/"+o.ID+"/ask", map[string]string{"text": "more"}, nil); code != http.StatusConflict {
+		t.Errorf("ask while busy: %d", code)
+	}
+	if resp, b := e.bridge("GET", "/api/brine/projects/"+o.ID+"/bundle", nil, ""); resp.StatusCode != http.StatusConflict || !strings.Contains(string(b), `"busy"`) {
+		t.Errorf("bundle while busy: %d %s", resp.StatusCode, b)
+	}
+	if code, o5 := e.send(meta2, bundle2); code != http.StatusConflict || o5.Code != "busy" {
+		t.Errorf("open while busy: %d %+v", code, o5)
+	}
+	if code := e.bridgeJSON("POST", "/api/brine/projects/"+o.ID+"/cancel", nil, nil); code != 200 {
+		t.Errorf("cancel: %d", code)
+	}
+	for i := 0; e.state(o.ID).Busy; i++ {
+		if i > 200 {
+			t.Fatal("the run was not stopped")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestBridgeMonorepo(t *testing.T) {
+	needNPM(t)
+	e := startEmbedded(t)
+	s := newSession(t, map[string]string{
+		"package.json":              `{"name":"mono","private":true,"workspaces":["apps/*","packages/*"]}` + "\n",
+		".gitignore":                "node_modules\n",
+		"apps/web/package.json":     fakeApp,
+		"apps/web/src/page.txt":     "page\n",
+		"packages/ui/package.json":  `{"name":"ui","private":true}` + "\n",
+		"packages/ui/src/button.js": "export const Button = 1;\n",
+		"apps/api/server.js":        "// the backend\n",
+	})
+	base, bundle := s.snapshot()
+	code, o := e.send(map[string]any{"link": "sess-2:apps/web", "name": "Web", "session": "Monorepo", "base": base, "dir": "apps/web", "paths": []string{"/"}}, bundle)
+	if code != http.StatusCreated {
+		t.Fatalf("open: %d %+v", code, o)
+	}
+	root := filepath.Join(e.data, "projects", "web")
+	if _, err := os.Stat(filepath.Join(root, "apps/web/vicent.json")); err != nil {
+		t.Fatal("vicent.json is not in the app's folder")
+	}
+	// The agent works from the repository's top, so shared code is in reach.
+	st := e.askAndWait(o.ID, "WRITEFILE packages/ui/src/button.js restyled")
+	if st.Run.State != "done" || st.Unsent.Files != 1 || st.Unsent.Names[0] != "packages/ui/src/button.js" {
+		t.Fatalf("after the change: %+v\n%s", st, e.logs.String())
+	}
+	// The app runs from its own folder: the page of a frame answers.
+	v := e.open(o.ID)
+	if v.Dev.State == "failed" {
+		t.Fatalf("the app did not start: %+v\n%s", v.Dev, e.logs.String())
+	}
+	// A folder that has no app is refused, and leaves nothing behind.
+	code, bad := e.send(map[string]any{"link": "sess-2:apps/api", "name": "Api", "base": base, "dir": "apps/api"}, bundle)
+	if code != http.StatusUnprocessableEntity || bad.Code != "no-app" {
+		t.Errorf("a folder without package.json: %d %+v", code, bad)
+	}
+	if _, err := os.Stat(filepath.Join(e.data, "projects", "api")); err == nil {
+		t.Error("a refused copy left its folder")
+	}
+}
+
+func TestBridgeRefuses(t *testing.T) {
+	e := startEmbedded(t)
+	left := func(what string) {
+		t.Helper()
+		entries, _ := os.ReadDir(filepath.Join(e.data, "projects"))
+		if len(entries) != 0 {
+			t.Errorf("%s left a folder behind: %v", what, entries)
+			for _, en := range entries {
+				os.RemoveAll(filepath.Join(e.data, "projects", en.Name()))
+			}
+		}
+	}
+	meta := func(base string) map[string]any {
+		return map[string]any{"link": "bad:/", "name": "Bad", "base": base, "paths": []string{"/"}}
+	}
+	// Links that lead out of the project.
+	for name, target := range map[string]string{
+		"an absolute link":           "/etc/passwd",
+		"a link up and out":          "../../outside",
+		"a link through a name, up":  "src/../../outside",
+		"a link into the repository": ".git/config",
+	} {
+		s := newSession(t, map[string]string{"package.json": fakeApp, "src/a.txt": "a\n"})
+		if err := os.Symlink(target, filepath.Join(s.dir, "leak")); err != nil {
+			t.Fatal(err)
+		}
+		base, bundle := s.snapshot()
+		code, o := e.send(meta(base), bundle)
+		if code != http.StatusUnprocessableEntity || o.Code != "refused" || !strings.Contains(o.Error, "link") {
+			t.Errorf("%s: %d %+v", name, code, o)
+		}
+		left(name)
+	}
+	// A link that stays inside is a link like any other.
+	s := newSession(t, map[string]string{"package.json": fakeApp, "src/a.txt": "a\n"})
+	if err := os.Symlink("../src/a.txt", filepath.Join(s.dir, "src", "b.txt")); err != nil {
+		t.Fatal(err)
+	}
+	base, bundle := s.snapshot()
+	if code, o := e.send(map[string]any{"link": "ok:/", "name": "Fine", "base": base}, bundle); code != http.StatusCreated {
+		t.Errorf("a link inside the project: %d %+v", code, o)
+	}
+	os.RemoveAll(filepath.Join(e.data, "projects", "fine"))
+
+	// A tree with a file called .git: git's own check of what comes in refuses it.
+	blob := s.git("hash-object", "-w", filepath.Join(s.dir, "package.json"))
+	mk := exec.Command("git", "mktree")
+	mk.Dir = s.dir
+	mk.Stdin = strings.NewReader("100644 blob " + blob + "\tpackage.json\n100644 blob " + blob + "\t.git\n")
+	tree, err := mk.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	evil := s.git("commit-tree", strings.TrimSpace(string(tree)), "-m", "evil")
+	s.git("update-ref", "refs/heads/evil", evil)
+	evilBundle := filepath.Join(t.TempDir(), "evil.bundle")
+	s.git("bundle", "create", "-q", evilBundle, "refs/heads/evil")
+	if code, o := e.send(meta(evil), evilBundle); code != http.StatusUnprocessableEntity || o.Code != "refused" {
+		t.Errorf("a file called .git: %d %+v", code, o)
+	}
+	left("a file called .git")
+
+	// The base must be in the bundle, and the bundle must be one.
+	if code, o := e.send(meta(strings.Repeat("b", 40)), bundle); code != http.StatusUnprocessableEntity || !strings.Contains(o.Error, "base") {
+		t.Errorf("a base that is not there: %d %+v", code, o)
+	}
+	left("a missing base")
+	junk := filepath.Join(t.TempDir(), "junk")
+	_ = os.WriteFile(junk, []byte("#!/bin/sh\necho not a bundle\n"), 0o644)
+	if code, o := e.send(meta(base), junk); code != http.StatusUnprocessableEntity || o.Code != "refused" {
+		t.Errorf("not a bundle: %d %+v", code, o)
+	}
+	left("what is not a bundle")
+
+	// What is said about the copy is checked too.
+	for name, m := range map[string]map[string]any{
+		"no link":              {"name": "X", "base": base},
+		"a base that is a ref": {"link": "x", "base": "refs/heads/main"},
+		"a folder out":         {"link": "x", "base": base, "dir": "../other"},
+		"a folder in .git":     {"link": "x", "base": base, "dir": ".git/hooks"},
+		"a path out":           {"link": "x", "base": base, "paths": []string{"//evil.example"}},
+	} {
+		if code, o := e.send(m, bundle); code != http.StatusBadRequest {
+			t.Errorf("%s: %d %+v", name, code, o)
+		}
+	}
+	left("a bad request")
+}

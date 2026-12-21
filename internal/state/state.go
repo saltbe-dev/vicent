@@ -23,6 +23,39 @@ type Project struct {
 	// Guard is the fingerprint of the project's .git (config, hooks) Vicent
 	// last saw; git does not run there while it differs.
 	Guard string `json:"guard,omitempty"`
+	// Root is the git repository the project is in, when that is not Dir
+	// itself: an app in a folder of a larger repository. Empty: Dir.
+	Root string `json:"root,omitempty"`
+	// Brine is set for a project that is the copy of a Brine session's app.
+	Brine *Brine `json:"brine,omitempty"`
+}
+
+// Brine is where a project came from: a session of Brine, and what of it
+// Vicent holds (docs/brine-embed.md, "The bridge"). It is kept here, never
+// in the project's files.
+type Brine struct {
+	// Link is Brine's own name for the session and the app's folder.
+	Link string `json:"link"`
+	// Session is the session's name, as the person reads it.
+	Session string `json:"session"`
+	// Base is the commit the session and Vicent last agreed on: what came
+	// from the session, or what the person accepted there.
+	Base string `json:"base"`
+	// App is the app's folder in the repository ("" is its top).
+	App string `json:"app,omitempty"`
+	// Missing are the names of files the app expects that did not come
+	// (.env.local): names only.
+	Missing []string `json:"missing,omitempty"`
+	// Returned is when the person last accepted Vicent's changes there.
+	Returned time.Time `json:"returned,omitzero"`
+}
+
+// Repo is the folder git runs in for the project.
+func (p Project) Repo() string {
+	if p.Root != "" {
+		return p.Root
+	}
+	return p.Dir
 }
 
 type data struct {
@@ -159,6 +192,49 @@ func (s *Store) AddProject(name, dir string) (Project, error) {
 	p := Project{ID: hex.EncodeToString(b), Name: name, Dir: dir, Created: time.Now().UTC()}
 	s.d.Projects = append(s.d.Projects, p)
 	return p, s.save()
+}
+
+// AddLinked records the copy of a Brine session's app: its folder, the
+// repository around it and the link.
+func (s *Store) AddLinked(name, dir, root string, b Brine) (Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := make([]byte, 6)
+	_, _ = rand.Read(id)
+	p := Project{ID: hex.EncodeToString(id), Name: name, Dir: dir, Created: time.Now().UTC(), Brine: &b}
+	if root != dir {
+		p.Root = root
+	}
+	s.d.Projects = append(s.d.Projects, p)
+	return p, s.save()
+}
+
+// ByLink finds the project that is the copy of a session's app.
+func (s *Store) ByLink(link string) (Project, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.d.Projects {
+		if p.Brine != nil && p.Brine.Link == link {
+			return p, true
+		}
+	}
+	return Project{}, false
+}
+
+// SetBrine changes what a project holds of its session.
+func (s *Store) SetBrine(id string, change func(*Brine)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.d.Projects {
+		if s.d.Projects[i].ID == id && s.d.Projects[i].Brine != nil {
+			b := *s.d.Projects[i].Brine
+			b.Missing = append([]string(nil), b.Missing...)
+			change(&b)
+			s.d.Projects[i].Brine = &b
+			return s.save()
+		}
+	}
+	return ErrNoProject
 }
 
 // SetSession remembers the agent's conversation of a project.
