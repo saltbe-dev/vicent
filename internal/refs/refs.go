@@ -38,14 +38,19 @@ const (
 	MaxTotal  = 200 << 20 // the files kept
 	MaxFile   = 10 << 20  // one file
 	MaxFiles  = 20000
-	MaxRefs   = 8 // per project
+	MaxRefs   = 10 // per project
 )
 
 // Ref is one reference.
 type Ref struct {
 	ID     string    `json:"id"`
 	Name   string    `json:"name"`
-	Commit string    `json:"commit,omitempty"`
+	// Commit is the repository's commit it is a copy of, as Brine names it
+	// (its HEAD), to show and to know when it needs a refresh.
+	Commit string `json:"commit,omitempty"`
+	// Tree is the commit the files were read from: Brine's bundle holds one
+	// commit of its own (filtered, without parents), not Commit.
+	Tree   string    `json:"tree,omitempty"`
 	Source string    `json:"source"` // "brine", or the folder it was copied from
 	Added  time.Time `json:"added"`
 	Files  int       `json:"files"`
@@ -58,6 +63,8 @@ type Ref struct {
 type Store struct{ Dir string }
 
 var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+
+var hexRe = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 
 // ValidID says whether a reference's (or project's) id is one Vicent takes.
 func ValidID(id string) bool { return idRe.MatchString(id) }
@@ -330,24 +337,35 @@ func (s *Store) FromBundle(ctx context.Context, project string, r Ref, bundle st
 	if _, err := git(ctx, repo, nil, args...); err != nil {
 		return fail(err)
 	}
-	commit := r.Commit
-	if commit == "" {
-		f := strings.Fields(string(heads))
-		if len(f) == 0 {
-			return fail(errors.New("the bundle has no commit"))
+	// The files are the bundle's own head: refs/heads/main, else its only
+	// (or first) head. The commit Brine names is a label.
+	head := ""
+	for _, line := range strings.Split(strings.TrimSpace(string(heads)), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 2 {
+			continue
 		}
-		commit = f[0]
+		if head == "" || f[1] == "refs/heads/main" {
+			head = f[0]
+		}
+		if f[1] == "refs/heads/main" {
+			break
+		}
 	}
-	if !regexp.MustCompile(`^[0-9a-f]{7,64}$`).MatchString(commit) {
-		return fail(errors.New("bad commit"))
+	if head == "" {
+		return fail(errors.New("the bundle has no commit"))
 	}
-	full, err := git(ctx, repo, nil, "rev-parse", "--verify", "--quiet", commit+"^{commit}")
+	full, err := git(ctx, repo, nil, "rev-parse", "--verify", "--quiet", head+"^{commit}")
 	if err != nil {
-		return fail(errors.New("the bundle does not have that commit"))
+		return fail(errors.New("the bundle's head is not a commit"))
 	}
-	c.ref.Commit = strings.TrimSpace(string(full))
+	c.ref.Tree = strings.TrimSpace(string(full))
+	c.ref.Commit = c.ref.Tree
+	if hexRe.MatchString(r.Commit) {
+		c.ref.Commit = r.Commit
+	}
 	c.ref.Source = "brine"
-	if err := c.fromTree(ctx, repo, c.ref.Commit); err != nil {
+	if err := c.fromTree(ctx, repo, c.ref.Tree); err != nil {
 		return fail(err)
 	}
 	_ = os.RemoveAll(repo)

@@ -159,6 +159,9 @@ type lastRun struct {
 	State string `json:"state"` // running, done, cancelled, error
 	// Reply is what the agent said at the end, or what went wrong.
 	Reply string `json:"reply"`
+	// ResetsAt is, for a run a plan's limit stopped ("limit"), when the
+	// model comes back: Unix milliseconds, 0 when unknown.
+	ResetsAt int64 `json:"resets_at"`
 }
 
 // importFigma builds a new frame from a frame in a Figma file, through
@@ -381,6 +384,13 @@ func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run,
 		m := s.limitMessage(le)
 		emit(m)
 		reply = m.Text
+		if !le.Resets.IsZero() {
+			l.mu.Lock()
+			if l.last != nil && l.last.ID == rn.id {
+				l.last.ResetsAt = le.Resets.UnixMilli()
+			}
+			l.mu.Unlock()
+		}
 		end("limit", commit, nil)
 	case err != nil:
 		end("error", commit, err)

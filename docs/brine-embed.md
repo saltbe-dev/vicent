@@ -145,7 +145,7 @@ browser never reaches it; Brine's proxy answers 404 to one too). Errors are JSON
 | --- | --- |
 | `GET /api/brine` | `{"api":1}` |
 | `POST /api/brine/projects` | multipart: `meta` (JSON `{link, name, session, base, dir, paths, missing, replace}`) first, then `bundle` (git bundle) and, if any, `stills` (zip). 201 a new project, 200 the same one brought up to date, `{id, path:"/p/<id>"}`. 409 `unsent` `{id, path, files, names}` when the copy has changes not sent and `replace` is not set |
-| `GET /api/brine/projects/{id}` | `{id, link, session, base, head, busy, dev:{state,message}, unsent:{files,additions,deletions,names}, frames:[{id,name,path,view,reason,still,trouble?,samples?,repairing?}], run:{id,state,reply}, open, tunnel:{connected,ports}, settings}` |
+| `GET /api/brine/projects/{id}` | `{id, link, session, base, head, busy, dev:{state,message}, unsent:{files,additions,deletions,names}, frames:[{id,name,path,view,reason,still,trouble?,samples?,repairing?}], run:{id,state,reply,resets_at}, open, tunnel:{connected,ports}, settings}` |
 | `GET .../bundle` | `application/x-git-bundle` of base..head, one ref `refs/heads/vicent`; 204 when nothing changed. Headers `X-Vicent-Head`, `X-Vicent-Base` |
 | `POST .../returned {head}` | the person accepted up to `head`: it becomes the base |
 | `POST .../undone {head}` | the person undid that acceptance: the base goes back to what it was before it, and those changes count as not sent |
@@ -158,7 +158,8 @@ browser never reaches it; Brine's proxy answers 404 to one too). Errors are JSON
 | `PUT /api/brine/clis {clis}` | the AI CLIs (below), at start and on every change |
 
 A run's `state` is `running`, `done`, `cancelled`, `error`, or `limit`: the model reached the
-limit of its plan, `reply` says so, and the person chooses in the chat what goes on.
+limit of its plan, `reply` says so, `resets_at` is when it comes back (Unix milliseconds, 0
+when unknown), and the person chooses in the chat what goes on.
 
 `postMessage`, besides the table above: Vicent's page → Brine `{vicentSend:{project:"<id>"}}`
 when the person presses "Send to Brine"; Brine → Vicent's page `{vicentReturned:{project:"<id>"}}`
@@ -217,13 +218,16 @@ PUT /api/brine/clis
 
 A project can have references: read-only copies of repos (the brand's site, the product's
 app), kept apart from the project's files, in Vicent's data folder. They are never edited,
-never go into the project, its exports or "Send to Brine". At most 8 per project.
+never go into the project, its exports or "Send to Brine". At most 10 per project.
 
 - The page asks for one with `postMessage({ vicentPickRepo: { project } })`; Brine shows its
   repo picker. The same message comes from "Update" on a reference Brine gave.
 - Brine sends it with `PUT /api/brine/projects/{id}/references/{ref}` (the bridge's secret),
-  multipart: `meta` = `{"name","commit"}`, then `bundle` = a git bundle of that one commit,
-  tracked files only, at most 512 MiB. 201 a new one, 200 one refreshed. `DELETE` on the
+  multipart: `meta` = `{"name","commit"}`, then `bundle` = a git bundle of one commit of
+  Brine's own, without parents, on `refs/heads/main`: the repository's tracked files, without
+  `.env` files or keys, at most 100 MiB (Vicent takes up to 512 MiB). Vicent reads the
+  bundle's own head (`refs/heads/main`, else its only head); `commit` is the repository's
+  HEAD, kept as a label, to show and to know when a refresh is needed. 201 a new one, 200 one refreshed. `DELETE` on the
   same path removes it. `{ref}` is `[a-z0-9-]`, at most 64.
 - Vicent reads the commit with git plumbing only (no checkout, no hook, no config of the
   bundle) and copies regular files: never links, never `.env*`, keys, certificates or other

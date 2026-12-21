@@ -101,17 +101,33 @@ func TestFromFolder(t *testing.T) {
 
 func TestFromBundle(t *testing.T) {
 	src := repo(t)
-	bundle := filepath.Join(t.TempDir(), "b.bundle")
-	run(t, src, "bundle", "create", "-q", bundle, "HEAD")
 	head := run(t, src, "rev-parse", "HEAD")
+	// As Brine makes it: the tree of HEAD in one commit of its own, without
+	// parents, on refs/heads/main; the meta names the repository's HEAD.
+	own := run(t, src, "commit-tree", "-m", "for Vicent", head+"^{tree}")
+	run(t, src, "update-ref", "refs/heads/main", own)
+	bundle := filepath.Join(t.TempDir(), "b.bundle")
+	run(t, src, "bundle", "create", "-q", bundle, "refs/heads/main")
+	if own == head {
+		t.Fatal("the bundle's commit should not be HEAD")
+	}
 	s := &Store{Dir: t.TempDir()}
 	r, err := s.FromBundle(context.Background(), "p1", Ref{ID: "bakery", Name: "Bakery", Commit: head}, bundle)
 	if err != nil {
 		t.Fatal(err)
 	}
 	check(t, s, r)
-	if _, err := s.FromBundle(context.Background(), "p1", Ref{ID: "x", Name: "X", Commit: strings.Repeat("a", 40)}, bundle); err == nil {
-		t.Error("a commit the bundle does not have")
+	if r.Commit != head || r.Tree != own {
+		t.Errorf("commit %q tree %q: want the label %q and the bundle's own %q", r.Commit, r.Tree, head, own)
+	}
+	// A bundle of a plain HEAD, without a commit named, works too.
+	plain := filepath.Join(t.TempDir(), "p.bundle")
+	run(t, src, "bundle", "create", "-q", plain, "HEAD")
+	if r, err := s.FromBundle(context.Background(), "p1", Ref{ID: "plain", Name: "Plain"}, plain); err != nil || r.Commit != r.Tree || r.Tree == "" {
+		t.Fatalf("plain: %v %+v", err, r)
+	}
+	if _, err := s.FromBundle(context.Background(), "p1", Ref{ID: "x", Name: "X"}, filepath.Join(t.TempDir(), "none")); err == nil {
+		t.Error("no bundle")
 	}
 	if _, err := os.Stat(filepath.Join(s.Dir, "p1", "x")); err == nil {
 		t.Error("a failed reference stayed")
