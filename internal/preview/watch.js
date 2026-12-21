@@ -110,10 +110,53 @@
     };
   }
 
+  // The file Vite's error is about: its "file" line, or "from <file>" in
+  // the message ("" when it does not say).
+  function failedFile(v, msg) {
+    var f = v.shadowRoot && v.shadowRoot.querySelector(".file");
+    var t = String((f && f.textContent) || "").trim().replace(/:\d+(:\d+)?$/, "");
+    if (!t) {
+      var mm = /\bfrom ["']([^"']+)["']/.exec(msg);
+      t = mm ? mm[1] : "";
+    }
+    return t.replace(/\\/g, "/").replace(/\?.*$/, "");
+  }
+  // Whether this page loaded the file that failed (it cannot tell: yes).
+  function mine(v, msg) {
+    var file = failedFile(v, msg);
+    if (!file) return true;
+    var list = [];
+    try {
+      list = performance.getEntriesByType("resource");
+    } catch (e) {
+      return true;
+    }
+    for (var i = 0; i < list.length; i++) {
+      var path = "";
+      try {
+        var u = new URL(list[i].name);
+        if (u.origin !== location.origin) continue;
+        path = decodeURIComponent(u.pathname);
+      } catch (e) {
+        continue;
+      }
+      if (path.length < 2 || path.indexOf("/@") === 0 || path.indexOf("/node_modules/") >= 0) continue;
+      var rel = path.replace(/^\/@fs/, "");
+      if (file === rel || file.slice(-rel.length) === rel || rel.slice(-file.length - 1) === "/" + file) return true;
+    }
+    return false;
+  }
   function overlay() {
     var v = document.querySelector("vite-error-overlay");
     if (v) {
       var m = v.shadowRoot && v.shadowRoot.querySelector(".message-body, .message");
+      // Vite draws an error over every open page, whichever module failed:
+      // it is this page's only when this page loaded that module. Else the
+      // page is fine: the overlay goes and the page stays live.
+      if (!mine(v, (m && m.textContent) || "")) {
+        v.remove();
+        return "";
+      }
       return cut((m && m.textContent) || "The dev server reported an error.", 400);
     }
     var portals = document.querySelectorAll("nextjs-portal");
