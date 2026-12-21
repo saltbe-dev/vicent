@@ -17,6 +17,17 @@ export interface Preset {
   height: number;
 }
 
+/** A deleted project, in Vicent's trash until "until". */
+export interface Trashed {
+  id: string;
+  name: string;
+  deleted: string;
+  until: string;
+  size: number;
+  files: boolean;
+  session?: string;
+}
+
 export interface ProjectInfo {
   id: string;
   name: string;
@@ -193,6 +204,12 @@ export const api = {
   newProject: (name: string, dir?: string) => call<ProjectInfo>("POST", "/api/projects", { name, dir }),
   importProject: (dir: string) => call<ProjectInfo>("POST", "/api/projects/import", { dir }),
   project: (id: string) => call<ProjectView>("GET", `/api/projects/${id}`),
+  renameProject: (id: string, name: string) => call<{ name: string }>("PATCH", `/api/projects/${id}`, { name }),
+  /** Into Vicent's trash; files: its folder goes there too (always inside Brine). */
+  deleteProject: (id: string, files: boolean) => call<Trashed>("DELETE", `/api/projects/${id}${files ? "?files=1" : ""}`),
+  trash: () => call<{ trash: Trashed[]; days: number }>("GET", "/api/trash"),
+  restore: (id: string) => call<{ id: string; linked: boolean }>("POST", `/api/trash/${id}/restore`),
+  deleteForGood: (id: string) => call<{ ok: boolean }>("DELETE", `/api/trash/${id}`),
   open: (id: string) => call<ProjectView>("POST", `/api/projects/${id}/open`),
   trust: (id: string) => call<{ ok: boolean }>("POST", `/api/projects/${id}/trust`),
   addFrame: (id: string, f: { id: string; name: string; preset?: string; width?: number; height?: number }) =>

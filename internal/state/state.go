@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -71,6 +72,20 @@ func (p Project) Repo() string {
 type data struct {
 	Folders  []string  `json:"folders"`
 	Projects []Project `json:"projects"`
+	Trash    []Trashed `json:"trash,omitempty"`
+}
+
+// Trashed is a project the person deleted: out of the list, and for 30
+// days still there to bring back.
+type Trashed struct {
+	Project Project   `json:"project"`
+	Deleted time.Time `json:"deleted"`
+	// Dir is where its files wait now; "" when they stayed where they were
+	// (a project in the person's own folder, removed only from the list).
+	Dir string `json:"dir,omitempty"`
+	// From is where they were, to go back to.
+	From string `json:"from,omitempty"`
+	Size int64  `json:"size"`
 }
 
 // Store is the state file. Safe for concurrent use.
@@ -280,6 +295,106 @@ func (s *Store) SetGuard(id, guard string) error {
 	for i := range s.d.Projects {
 		if s.d.Projects[i].ID == id {
 			s.d.Projects[i].Guard = guard
+			return s.save()
+		}
+	}
+	return ErrNoProject
+}
+
+// RenameProject gives a project another name.
+func (s *Store) RenameProject(id, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.d.Projects {
+		if s.d.Projects[i].ID == id {
+			s.d.Projects[i].Name = name
+			return s.save()
+		}
+	}
+	return ErrNoProject
+}
+
+// TrashProject takes a project out of the list into the trash.
+func (s *Store) TrashProject(id string, t Trashed) (Trashed, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, p := range s.d.Projects {
+		if p.ID == id {
+			t.Project = p
+			s.d.Projects = append(s.d.Projects[:i], s.d.Projects[i+1:]...)
+			s.d.Trash = append(s.d.Trash, t)
+			return t, s.save()
+		}
+	}
+	return t, ErrNoProject
+}
+
+// Trash is what was deleted, the newest first.
+func (s *Store) Trash() []Trashed {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Trashed, 0, len(s.d.Trash))
+	for i := len(s.d.Trash) - 1; i >= 0; i-- {
+		out = append(out, s.d.Trash[i])
+	}
+	return out
+}
+
+// Trashed is one deleted project.
+func (s *Store) Trashed(id string) (Trashed, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range s.d.Trash {
+		if t.Project.ID == id {
+			return t, nil
+		}
+	}
+	return Trashed{}, ErrNoProject
+}
+
+// Restore puts a deleted project back in the list. A copy of a session
+// whose session has another copy now comes back without its link.
+func (s *Store) Restore(id, from, to string) (Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, t := range s.d.Trash {
+		if t.Project.ID != id {
+			continue
+		}
+		p := t.Project
+		if from != to { // it comes back to another place
+			move := func(d string) string {
+				if rel, err := filepath.Rel(from, d); err == nil && !strings.HasPrefix(rel, "..") {
+					return filepath.Join(to, rel)
+				}
+				return d
+			}
+			p.Dir = move(p.Dir)
+			if p.Root != "" {
+				p.Root = move(p.Root)
+			}
+		}
+		if p.Brine != nil {
+			for _, o := range s.d.Projects {
+				if o.Brine != nil && o.Brine.Link == p.Brine.Link {
+					p.Brine = nil
+				}
+			}
+		}
+		s.d.Trash = append(s.d.Trash[:i], s.d.Trash[i+1:]...)
+		s.d.Projects = append(s.d.Projects, p)
+		return p, s.save()
+	}
+	return Project{}, ErrNoProject
+}
+
+// Forget takes a deleted project out of the trash, for good.
+func (s *Store) Forget(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, t := range s.d.Trash {
+		if t.Project.ID == id {
+			s.d.Trash = append(s.d.Trash[:i], s.d.Trash[i+1:]...)
 			return s.save()
 		}
 	}

@@ -5,17 +5,30 @@ import { shortPath } from "../lib/paths";
 import { go, type Section } from "../App";
 import { embed } from "../lib/embed";
 import { Needs } from "./Needs";
+import { CardMenu, ItemMenu, Rename } from "./CardMenu";
+import { DeleteProject, RecentlyDeleted } from "./Trash";
+import { type Trashed } from "../lib/api";
 import { Logo } from "./Logo";
 import { Photos } from "./Photos";
 import { Presets } from "./Presets";
 import { Videos } from "./Video";
 
-const NAV: { id: Section; label: string; short: string; icon: typeof LayoutGrid }[] = [
+const NAV: {
+  id: Section;
+  label: string;
+  short: string;
+  icon: typeof LayoutGrid;
+}[] = [
   { id: "projects", label: "Projects", short: "Projects", icon: LayoutGrid },
   { id: "presets", label: "Presets", short: "Presets", icon: Aperture },
   { id: "photos", label: "Photos", short: "Photos", icon: Images },
   { id: "videos", label: "Videos", short: "Videos", icon: Clapperboard },
-  { id: "folders", label: "Allowed folders", short: "Folders", icon: FolderLock },
+  {
+    id: "folders",
+    label: "Allowed folders",
+    short: "Folders",
+    icon: FolderLock,
+  },
 ];
 
 /** Runs one thing the person asked for, and keeps its error next to where they asked. */
@@ -61,6 +74,11 @@ export function Projects(props: { section: Section }) {
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
   const search = useRef<HTMLInputElement>(null);
+  const [renaming, setRenaming] = useState<ProjectInfo | null>(null);
+  const [deleting, setDeleting] = useState<ProjectInfo | null>(null);
+  /** What was just deleted, for Undo right away. */
+  const [gone, setGone] = useState<Trashed | null>(null);
+  const [trash, setTrash] = useState(false);
 
   const load = useCallback(() => {
     Promise.all([api.projects(), api.folders()]).then(
@@ -146,6 +164,42 @@ export function Projects(props: { section: Section }) {
               </button>
             </div>
           )}
+          {gone && (
+            <div className="card mx-auto mb-4 flex max-w-5xl items-center gap-3 px-4 py-2 text-[13px]" role="status">
+              <span className="min-w-0 flex-1">“{gone.name}” was deleted. It waits in Recently deleted for 30 days.</span>
+              <button
+                type="button"
+                className="btn"
+                onClick={() =>
+                  api.restore(gone.id).then(
+                    () => {
+                      setGone(null);
+                      load();
+                    },
+                    (e: Error) => setError(e.message),
+                  )
+                }
+              >
+                Undo
+              </button>
+              <button type="button" className="btn btn-ghost btn-icon" aria-label="Dismiss" onClick={() => setGone(null)}>
+                <X />
+              </button>
+            </div>
+          )}
+          {renaming && <Rename name={renaming.name} what="project" onClose={() => setRenaming(null)} onSave={(n) => api.renameProject(renaming.id, n).then(load)} />}
+          {deleting && (
+            <DeleteProject
+              p={deleting}
+              onClose={() => setDeleting(null)}
+              onDone={(t) => {
+                setDeleting(null);
+                setGone(t);
+                load();
+              }}
+            />
+          )}
+          {trash && <RecentlyDeleted onClose={() => setTrash(false)} onChange={load} />}
           {section === "projects" ? (
             !loaded ? (
               <p className="text-[13px] text-[var(--t2)]" role="status">
@@ -199,7 +253,11 @@ export function Projects(props: { section: Section }) {
                         <X />
                       </button>
                     </div>
-                    {inBrine ? <NameProject load={load} onClose={() => setCreating(false)} /> : <NewProject folders={folders} load={load} onFolders={() => setSection("folders")} onClose={() => setCreating(false)} />}
+                    {inBrine ? (
+                      <NameProject load={load} onClose={() => setCreating(false)} />
+                    ) : (
+                      <NewProject folders={folders} load={load} onFolders={() => setSection("folders")} onClose={() => setCreating(false)} />
+                    )}
                   </section>
                 )}
 
@@ -210,12 +268,24 @@ export function Projects(props: { section: Section }) {
                 ) : (
                   <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     {shown.map((p) => (
-                      <li key={p.id}>
+                      <li key={p.id} className="relative">
+                        <CardMenu
+                          name={p.name}
+                          className="absolute top-3 right-3 z-10"
+                          items={[
+                            { label: "Rename", onSelect: () => setRenaming(p) },
+                            {
+                              label: inBrine || p.from ? "Delete" : "Remove or delete",
+                              danger: true,
+                              onSelect: () => setDeleting(p),
+                            },
+                          ]}
+                        />
                         <button
                           type="button"
                           disabled={!p.allowed}
                           title={p.allowed ? undefined : "Its folder is no longer allowed. Allow it again in Allowed folders."}
-                          className="card flex h-full w-full flex-col items-start gap-3 p-5 text-left transition-colors hover:border-[var(--line-2)] hover:bg-[var(--panel-2)] disabled:opacity-60"
+                          className="card flex h-full w-full flex-col items-start gap-3 p-5 pr-14 text-left transition-colors hover:border-[var(--line-2)] hover:bg-[var(--panel-2)] disabled:opacity-60"
                           onClick={() => go(`/p/${p.id}`)}
                         >
                           <span className="grid size-9 place-items-center rounded-xl border border-[var(--line)] bg-[var(--panel-2)]">
@@ -242,6 +312,9 @@ export function Projects(props: { section: Section }) {
                     ))}
                   </ul>
                 )}
+                <button type="button" className="btn btn-ghost mt-6 text-[var(--t2)]" onClick={() => setTrash(true)}>
+                  <Trash2 /> Recently deleted
+                </button>
               </>
             )
           ) : section === "presets" ? (
@@ -283,7 +356,17 @@ function NameProject(p: { load: () => void; onClose?: () => void }) {
         <label htmlFor={ids.name} className="mb-1.5 block text-[12.5px] text-[var(--t2)]">
           What are you making?
         </label>
-        <input id={ids.name} autoFocus className="input" placeholder="Todo app" maxLength={80} aria-invalid={!!make.error} aria-describedby={make.error ? ids.made : undefined} value={name} onChange={(e) => setName(e.target.value)} />
+        <input
+          id={ids.name}
+          autoFocus
+          className="input"
+          placeholder="Todo app"
+          maxLength={80}
+          aria-invalid={!!make.error}
+          aria-describedby={make.error ? ids.made : undefined}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
       </div>
       <button className="btn btn-primary justify-center" disabled={make.busy || !name.trim()}>
         {make.busy ? "Creating…" : "Create project"}
@@ -408,7 +491,13 @@ function NewProject(p: { folders: string[]; load: () => void; onFolders?: () => 
   const [opening, setOpening] = useState(false);
   const make = useAct(p.load);
   const open = useAct(p.load);
-  const ids = { name: useId(), folder: useId(), existing: useId(), made: useId(), opened: useId() };
+  const ids = {
+    name: useId(),
+    folder: useId(),
+    existing: useId(),
+    made: useId(),
+    opened: useId(),
+  };
   const slug = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -548,9 +637,7 @@ function Folders(p: { folders: string[]; suggested: SuggestedFolder[]; load: () 
               <li key={f} className="flex items-center gap-3 rounded-xl py-1.5 pr-1.5 pl-3 hover:bg-[var(--panel-2)]">
                 <FolderLock className="size-4 shrink-0 text-[var(--t3)]" strokeWidth={1.6} />
                 <code className="min-w-0 flex-1 truncate text-[12.5px]">{f}</code>
-                <button type="button" className="btn btn-ghost btn-icon" aria-label={`Stop allowing ${f}`} title="Stop allowing (the folder and its files stay)" disabled={remove.busy} onClick={() => void remove.run(() => api.removeFolder(f))}>
-                  <Trash2 />
-                </button>
+                <ItemMenu name={f} what="folder" remove="Stop allowing (the folder and its files stay)" onRemove={() => void remove.run(() => api.removeFolder(f))} />
               </li>
             ))}
           </ul>

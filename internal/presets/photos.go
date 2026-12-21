@@ -190,6 +190,23 @@ func (ps *Photos) Get(id string) (Photo, error) {
 	return p, err
 }
 
+// Rename gives a photo another name (Vicent's copy only).
+func (ps *Photos) Rename(id, name string) (Photo, error) {
+	ps.editMu.Lock()
+	defer ps.editMu.Unlock()
+	p, err := ps.Get(id)
+	if err != nil || id == SampleID {
+		return p, ErrNoPhoto
+	}
+	p.Name = name
+	b, _ := json.MarshalIndent(p, "", "  ")
+	f := filepath.Join(ps.Dir, id, "photo.json")
+	if err := os.WriteFile(f+".tmp", b, 0o600); err != nil {
+		return p, err
+	}
+	return p, os.Rename(f+".tmp", f)
+}
+
 // Original is a photo at its full size, upright.
 func (ps *Photos) Original(id string) (*image.NRGBA, Photo, error) {
 	if id == SampleID {

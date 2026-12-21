@@ -37,6 +37,8 @@ type Server struct {
 	Store  *state.Store
 	Hub    *events.Hub
 	Runner *agent.Runner
+	// Data is Vicent's own folder (state, trash); "" in some tests.
+	Data string
 	// Shooter renders frames to images (nil: no browser).
 	Shooter *shot.Shooter
 	// Images is the preset library and its photos (nil: not available).
@@ -93,7 +95,11 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects", s.newProject)
 	mux.HandleFunc("POST /api/projects/import", s.importProject)
 	mux.HandleFunc("GET /api/projects/{id}", s.getProject)
-	mux.HandleFunc("DELETE /api/projects/{id}", s.forgetProject)
+	mux.HandleFunc("DELETE /api/projects/{id}", s.deleteProject)
+	mux.HandleFunc("PATCH /api/projects/{id}", s.renameProject)
+	mux.HandleFunc("GET /api/trash", s.listTrash)
+	mux.HandleFunc("POST /api/trash/{id}/restore", s.restoreProject)
+	mux.HandleFunc("DELETE /api/trash/{id}", s.deleteForGood)
 	mux.HandleFunc("POST /api/projects/{id}/open", s.openProject)
 	mux.HandleFunc("POST /api/projects/{id}/trust", s.trustProject)
 	mux.HandleFunc("GET /api/projects/{id}/frames", s.listFrames)

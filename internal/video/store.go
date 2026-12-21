@@ -206,6 +206,15 @@ func (s *Store) Remove(id string) error {
 }
 
 // update changes a video under the lock, saves it and tells.
+// Rename gives a video another name (Vicent's copy only).
+func (s *Store) Rename(id, name string) (Video, error) {
+	if _, err := s.Get(id); err != nil {
+		return Video{}, err
+	}
+	s.update(id, func(v *Video) { v.Name = name })
+	return s.Get(id)
+}
+
 func (s *Store) update(id string, f func(v *Video)) {
 	s.mu.Lock()
 	v, ok := s.videos[id]

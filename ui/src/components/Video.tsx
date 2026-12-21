@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ItemMenu } from "./CardMenu";
 import {
   ArrowLeft,
   Captions,
@@ -206,18 +207,16 @@ export function Videos() {
                     <RotateCcw /> Retry
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-icon"
-                  aria-label={`Remove ${v.name} from Vicent`}
-                  title="Remove Vicent's copy and edits (your file stays)"
-                  onClick={async () => {
+                <ItemMenu
+                  name={v.name}
+                  what="video"
+                  onRename={(n) => videoApi.rename(v.id, n).then(() => setVideos((vs) => vs.map((x) => (x.id === v.id ? { ...x, name: n.trim() } : x))))}
+                  remove="Remove from Vicent"
+                  onRemove={async () => {
                     if (!(await ask({ title: `Remove ${v.name}?`, body: inBrine ? "Vicent's copy and its edits go. The video on your own device stays." : "Vicent's light copy and its edits go. Your own video stays where it is.", confirm: "Remove", danger: true }))) return;
                     videoApi.remove(v.id).then(() => setVideos((vs) => vs.filter((x) => x.id !== v.id)), (e: Error) => setError(e.message));
                   }}
-                >
-                  <Trash2 />
-                </button>
+                />
               </div>
             </li>
           ))}

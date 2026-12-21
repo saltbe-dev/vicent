@@ -1,4 +1,5 @@
 import { ask } from "../lib/ask";
+import { ItemMenu } from "./CardMenu";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -188,21 +189,19 @@ export function Photos() {
                   <span className="min-w-0 flex-1 truncate text-[12.5px]" title={p.name}>
                     {p.name}
                   </span>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-icon"
-                    aria-label={`Remove ${p.name} from Vicent`}
-                    title="Remove Vicent's copy (your file stays)"
-                    onClick={async () => {
+                  <ItemMenu
+                    name={p.name}
+                    what="photo"
+                    onRename={(n) => photosApi.rename(p.id, n).then(load)}
+                    remove="Remove from Vicent"
+                    onRemove={async () => {
                       if (!(await ask({ title: `Remove ${p.name}?`, body: "Vicent's copy and its edits and versions go. Your own file stays.", confirm: "Remove", danger: true }))) return;
                       presetsApi.removePhoto(p.id).then(() => {
                         setSelected((s) => s.filter((x) => x !== p.id));
                         load();
                       }, (e: Error) => setError(e.message));
                     }}
-                  >
-                    <Trash2 />
-                  </button>
+                  />
                 </div>
               </li>
             ))}

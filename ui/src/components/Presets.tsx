@@ -1,9 +1,10 @@
 import { sizeText } from "../lib/upload";
+import { ItemMenu } from "./CardMenu";
 import { SendingList, useSending } from "./Sending";
 import { ask } from "../lib/ask";
 import { Markdown } from "./Markdown";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, ImagePlus, Loader2, Search, Sparkles, Square, Trash2, Upload, Wand2, X } from "lucide-react";
+import { Download, ImagePlus, Loader2, Search, Sparkles, Square, Upload, Wand2, X } from "lucide-react";
 import { listen } from "../lib/api";
 import {
   ACCEPT,
@@ -402,18 +403,16 @@ function PresetCard(p: { p: Preset; sample: string; open: boolean; onOpen: () =>
           >
             Edit
           </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-icon"
-            aria-label={`Remove ${pr.name}`}
-            title="Remove from the library (your file stays)"
-            onClick={async () => {
+          <ItemMenu
+            name={pr.name}
+            what="preset"
+            onRename={(n) => presetsApi.edit(pr.id, { name: n.trim() })}
+            remove="Remove from the library"
+            onRemove={async () => {
               if (await ask({ title: `Remove “${pr.name}”?`, body: "It leaves the library. Your own file is not touched.", confirm: "Remove", danger: true }))
                 presetsApi.remove(pr.id).catch((e: Error) => p.onError(e.message));
             }}
-          >
-            <Trash2 />
-          </button>
+          />
         </div>
         {p.open && (
           <ul className="max-h-52 overflow-y-auto border-t border-[var(--line)] pt-2 font-mono text-[11.5px] leading-5 text-[var(--t2)]">

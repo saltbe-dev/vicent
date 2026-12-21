@@ -73,6 +73,7 @@ func (s *Server) imageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/image/photos", s.listPhotos)
 	mux.HandleFunc("POST /api/image/photos", s.addPhoto)
 	mux.HandleFunc("DELETE /api/image/photos/{id}", s.removePhoto)
+	mux.HandleFunc("PATCH /api/image/photos/{id}", s.renamePhoto)
 	mux.HandleFunc("GET /api/image/photos/{id}/image", s.photoImage)
 	mux.HandleFunc("GET /api/image/photos/{id}/download", s.downloadPhoto)
 	mux.HandleFunc("PUT /api/image/sample", s.setSample)

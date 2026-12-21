@@ -315,6 +315,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 const base = (id: string) => `/api/video/videos/${encodeURIComponent(id)}`;
 
 export const videoApi = {
+  rename: (id: string, name: string) => call<unknown>("PATCH", base(id), { name }),
   status: () => call<Status>("GET", "/api/video/status"),
   browse: (path: string) => call<Browse>("GET", `/api/video/browse?path=${encodeURIComponent(path)}`),
   list: () => call<{ videos: Video[] }>("GET", "/api/video/videos"),

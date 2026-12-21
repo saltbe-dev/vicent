@@ -230,6 +230,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 const base = (id: string) => `/api/image/photos/${encodeURIComponent(id)}`;
 
 export const photosApi = {
+  rename: (id: string, name: string) => call<unknown>("PATCH", base(id), { name }),
   edit: (id: string) => call<EditView>("GET", `${base(id)}/edit`),
   setEdit: (id: string, recipe: Recipe) => call<EditView>("PUT", `${base(id)}/edit`, { recipe: normal(recipe) }),
   goto: (id: string, pos: number) => call<EditView>("POST", `${base(id)}/edit/goto`, { pos }),

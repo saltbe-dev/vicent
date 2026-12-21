@@ -386,17 +386,6 @@ func (s *Server) ImportProject(ctx context.Context, dir string) (state.Project, 
 	return p, nil
 }
 
-func (s *Server) forgetProject(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	s.closeLive(id)
-	if err := s.Store.RemoveProject(id); err != nil {
-		s.fail(w, err)
-		return
-	}
-	s.Hub.Publish(events.Event{Type: "projects"})
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
 // view is what the UI gets about an open project.
 type view struct {
 	Project  state.Project    `json:"project"`
