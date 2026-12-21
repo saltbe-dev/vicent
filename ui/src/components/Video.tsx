@@ -1179,6 +1179,8 @@ function TakeHome({ url, name }: { url: string; name: string }) {
   const [state, setState] = useState<"" | "getting" | "failed">("");
   const canShare = useMemo(() => {
     try {
+      // The share sheet is the way to a phone's gallery. A computer has Download, and a folder to find it in.
+      if (!matchMedia("(hover: none) and (pointer: coarse)").matches) return false;
       return !!navigator.canShare?.({ files: [new File([], "a.mp4", { type: "video/mp4" })] });
     } catch {
       return false;

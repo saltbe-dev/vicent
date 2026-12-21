@@ -4,7 +4,7 @@
 // to, and files sent with the browser.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { route } from "../App";
-import { fromBrine, safePath, setEmbed, tellBrine } from "./embed";
+import { fromBrine, readWatch, returnedFromBrine, safePath, setEmbed, tellBrine } from "./embed";
 import { Cancelled, answerError, refusal, send, sizeText } from "./upload";
 
 const BRINE = "https://brine.example:8443";
@@ -63,6 +63,41 @@ describe("talking to Brine", () => {
     for (const p of ["/", "/presets", "/photos", "/videos", "/folders", "/p/0123456789ab", "/videos/"]) expect(safePath(p)).toBe(p);
     for (const p of ["//evil.example", "https://evil.example/", "/p/../api/me", "/api/projects", "/p/XYZ", "javascript:alert(1)", "/photos?x=1", "/photos#x", 7, null, undefined, {}, "/" + "a".repeat(300)])
       expect(safePath(p)).toBeNull();
+  });
+});
+
+describe("a project from a session", () => {
+  const ID = "0123456789ab";
+
+  it("asks Brine to review, at Brine's origin only", () => {
+    const f = framed();
+    tellBrine({ vicentSend: { project: ID } }, f.win);
+    expect(f.said).toEqual([]); // outside Brine there is nobody to ask
+    setEmbed({ embedded: true, parent: BRINE });
+    tellBrine({ vicentSend: { project: ID } }, f.win);
+    expect(f.said).toEqual([{ m: { vicentSend: { project: ID } }, to: BRINE }]);
+  });
+
+  it("believes only Brine's window that the changes were accepted", () => {
+    const f = framed();
+    const msg = { vicentReturned: { project: ID } };
+    expect(returnedFromBrine({ origin: BRINE, source: f.parent, data: msg }, f.win)).toBeNull(); // outside Brine
+    setEmbed({ embedded: true, parent: BRINE });
+    expect(returnedFromBrine({ origin: BRINE, source: f.parent, data: msg }, f.win)).toBe(ID);
+    expect(returnedFromBrine({ origin: "https://evil.example", source: f.parent, data: msg }, f.win)).toBeNull();
+    // A frame of the project cannot say its own changes were accepted.
+    expect(returnedFromBrine({ origin: BRINE, source: {} as Window, data: msg }, f.win)).toBeNull();
+    for (const data of [null, "vicentReturned", { vicentReturned: null }, { vicentReturned: {} }, { vicentReturned: { project: "../x" } }, { vicentReturned: { project: 7 } }, { vicentSend: { project: ID } }])
+      expect(returnedFromBrine({ origin: BRINE, source: f.parent, data }, f.win)).toBeNull();
+  });
+
+  it("reads what a frame's page says of itself only from the frames' origin", () => {
+    const FRAMES = "https://brine.example:8444";
+    const report = { path: "/account", trouble: "sign-in" };
+    expect(readWatch({ origin: FRAMES, data: { vicentWatch: report } }, FRAMES)).toEqual(report);
+    expect(readWatch({ origin: BRINE, data: { vicentWatch: report } }, FRAMES)).toBeNull();
+    expect(readWatch({ origin: FRAMES, data: { vicentWatch: report } }, undefined)).toBeNull();
+    for (const data of [null, "x", { vicentWatch: "report" }, { vicentWatch: null }, { vicent: "ready" }]) expect(readWatch({ origin: FRAMES, data }, FRAMES)).toBeNull();
   });
 });
 

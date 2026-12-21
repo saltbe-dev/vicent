@@ -1,11 +1,11 @@
 import { ask } from "../lib/ask";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, Download, Frame as FrameIcon, History as HistoryIcon, MessageSquare, Minus, Keyboard, MousePointer2, Plus, Shapes, Undo2, X } from "lucide-react";
-import { api, listen, type DevStatus, type Frame, type HistoryEntry, type Message, type ProjectView as PV, type RunInfo, type Token, type Component } from "../lib/api";
+import { ArrowLeft, Download, Frame as FrameIcon, History as HistoryIcon, MessageSquare, Minus, Keyboard, MousePointer2, Plus, Send, Shapes, Undo2, X } from "lucide-react";
+import { api, listen, type DevStatus, type Frame, type HistoryEntry, type Message, type ProjectView as PV, type RunInfo, type Token, type Component, type Screen, type SessionLink } from "../lib/api";
 import { pickBody, pickCommand, pickStep, readPick, type Box, type PickCommand, type PickMessage, type PickRect, type PickStep } from "../lib/pick";
 import { lastUndoable } from "../lib/history";
 import { starters } from "../lib/starters";
-import { embed } from "../lib/embed";
+import { embed, readWatch, returnedFromBrine, tellBrine } from "../lib/embed";
 import { go } from "../App";
 import { Canvas } from "./Canvas";
 import { Chat } from "./Chat";
@@ -66,6 +66,18 @@ export function ProjectView({ id }: { id: string }) {
   // Inside Brine one project at a time has the frames: the name of the one that took them from this one.
   const [taken, setTaken] = useState<string | null>(null);
   const inBrine = embed().embedded;
+  // The copy of a Brine session's app: where it came from and what is not sent yet.
+  const [link, setLink] = useState<SessionLink | undefined>();
+  const [screens, setScreens] = useState<Record<string, Screen>>({});
+  const [peek, setPeek] = useState<string[]>([]); // frames shown live whatever their page's state
+  const [sent, setSent] = useState<"" | "asked" | "returned">("");
+  const [about, setAbout] = useState(false);
+  const [hideMissing, setHideMissing] = useState(false);
+  /** A small edit went to the agent, because the code did not say plainly where it is written. */
+  const [handed, setHanded] = useState(false);
+  useEffect(() => {
+    if (!run) setHanded(false);
+  }, [run]);
   const frameEls = useRef(new Map<string, HTMLIFrameElement>()).current;
   const selectingRef = useRef(selecting);
   selectingRef.current = selecting;
@@ -77,6 +89,17 @@ export function ProjectView({ id }: { id: string }) {
     api.components(id).then((r) => setComponents(r.components), () => {});
   }, [id]);
 
+  const byId = (list: Screen[] | undefined) => Object.fromEntries((list ?? []).map((x) => [x.id, x]));
+  const refreshLink = useCallback(() => {
+    api.project(id).then(
+      (v) => {
+        setLink(v.brine);
+        setScreens(byId(v.screens));
+      },
+      () => {},
+    );
+  }, [id]);
+
   useEffect(() => {
     api
       .open(id)
@@ -85,6 +108,8 @@ export function ProjectView({ id }: { id: string }) {
         setFrames(v.config.frames);
         setDev(v.dev);
         setRun(v.run);
+        setLink(v.brine);
+        setScreens(byId(v.screens));
       })
       .catch(fail);
     api.chat(id).then((r) => setMessages(r.messages), fail);
@@ -134,6 +159,15 @@ export function ProjectView({ id }: { id: string }) {
             break;
           case "history":
             loadHistory();
+            refreshLink();
+            setSent("");
+            break;
+          case "brine":
+            refreshLink();
+            if (e.data === "returned") setSent("returned");
+            break;
+          case "screens":
+            setScreens(byId(e.data as Screen[]));
             break;
           case "run": {
             const d = e.data as { state: string; run: RunInfo };
@@ -150,8 +184,42 @@ export function ProjectView({ id }: { id: string }) {
             break;
         }
       }),
-    [id, loadHistory, tell],
+    [id, loadHistory, tell, refreshLink],
   );
+
+  // The watch in each frame's page says how the page came up; the daemon
+  // decides how the frame is shown. Brine says when the person accepted.
+  useEffect(() => {
+    const told = new Map<string, string>();
+    const on = (e: MessageEvent) => {
+      if (returnedFromBrine(e) === id) {
+        setSent("returned");
+        refreshLink();
+        return;
+      }
+      const report = readWatch(e, pv?.preview);
+      if (!report) return;
+      let frame: string | undefined;
+      frameEls.forEach((el, fid) => {
+        if (el.contentWindow === e.source) frame = fid;
+      });
+      const text = JSON.stringify(report);
+      if (!frame || told.get(frame) === text || text.length > 20000) return;
+      told.set(frame, text);
+      const fid = frame;
+      api.health(id, fid, report).then(
+        (r) => r.screen && setScreens((all) => ({ ...all, [fid]: r.screen! })),
+        () => {},
+      );
+    };
+    const askAll = () => pv?.preview && frameEls.forEach((el) => el.contentWindow?.postMessage({ vicentWatch: "report" }, pv.preview!));
+    addEventListener("message", on);
+    const t = setInterval(askAll, 3000);
+    return () => {
+      removeEventListener("message", on);
+      clearInterval(t);
+    };
+  }, [id, pv?.preview, frameEls, refreshLink]);
 
   // Messages from Vicent's selector in the frames.
   useEffect(() => {
@@ -198,6 +266,21 @@ export function ProjectView({ id }: { id: string }) {
   };
   const onFrameLoad = (fid: string) => {
     if (selectingRef.current) tell(fid, "on");
+    if (pv?.preview) frameEls.get(fid)?.contentWindow?.postMessage({ vicentWatch: "report" }, pv.preview);
+  };
+  const onScreen = (fid: string, a: "again" | "live" | "still") => {
+    if (a === "live") setPeek((l) => [...l.filter((x) => x !== fid), fid]);
+    else setPeek((l) => l.filter((x) => x !== fid));
+    if (a === "again") {
+      const el = frameEls.get(fid);
+      const f = frames.find((x) => x.id === fid);
+      if (el && f && pv?.preview) el.src = pv.preview + f.path;
+      else api.open(id).then(setPV, fail);
+    }
+  };
+  const sendToBrine = () => {
+    tellBrine({ vicentSend: { project: id } });
+    setSent("asked");
   };
   useEffect(() => {
     tell(null, { cmd: "more", on: more });
@@ -292,6 +375,7 @@ export function ProjectView({ id }: { id: string }) {
     if (!pick || pick.msg.kind !== "select") return "direct" as const;
     const r = await api.quick(id, { frame: pick.frame, pick: pickBody(pick.msg), op });
     if (r.how === "agent") {
+      setHanded(true);
       tell(pick.frame, "clear");
       setPick(null);
       setMore(false);
@@ -335,51 +419,72 @@ export function ProjectView({ id }: { id: string }) {
 
   const ready = dev.state === "running";
   const last = lastUndoable(history);
-  return (
-    <div className="flex h-full flex-col">
-      <header className={`flex shrink-0 flex-wrap items-center gap-1.5 px-2 py-1.5 sm:px-3 md:h-12 md:flex-nowrap md:py-0 ${inBrine ? "-order-2" : ""}`}>
-        <button type="button" className="btn btn-ghost btn-icon" onClick={() => go("/")} aria-label="Back to projects" title="Back to projects">
-          <ArrowLeft />
+  const tools = (
+    <>
+      <button
+        type="button"
+        className={`btn ${selecting ? "accent-ring" : ""}`}
+        aria-pressed={selecting}
+        disabled={!ready}
+        onClick={() => setSelecting((s) => !s)}
+        title="Select (S): click an element to change it, Shift+click for several, drag one to move it"
+      >
+        <MousePointer2 /> Select
+      </button>
+      <button type="button" className="btn" onClick={() => setAdding(true)} title="Add a frame">
+        <Plus /> Frame
+      </button>
+      <span className="ml-auto flex items-center rounded-full border border-[var(--line)] bg-[var(--panel-2)] md:ml-0" role="group" aria-label="Zoom">
+        <button type="button" className="btn btn-ghost btn-icon" onClick={() => setZoomSignal((z) => ({ factor: 1 / 1.25, n: z.n + 1 }))} aria-label="Zoom out">
+          <Minus />
         </button>
-        <h1 className="mr-1 min-w-0 truncate text-[14px] font-semibold">{pv?.project.name ?? "…"}</h1>
-        <DevChip dev={dev} />
-        <span className="flex-1" />
-        {/* The canvas' tools: on a phone a row of their own, while the canvas shows. */}
-        <div className={`order-last w-full items-center gap-1.5 md:order-none md:flex md:w-auto ${panel ? "hidden" : "flex"}`}>
-          <button
-            type="button"
-            className={`btn ${selecting ? "accent-ring" : ""}`}
-            aria-pressed={selecting}
-            disabled={!ready}
-            onClick={() => setSelecting((s) => !s)}
-            title="Select (S): click an element to change it, Shift+click for several, drag one to move it"
-          >
-            <MousePointer2 /> Select
-          </button>
-          <button type="button" className="btn" onClick={() => setAdding(true)} title="Add a frame">
-            <Plus /> Frame
-          </button>
-          <span className="ml-auto flex items-center rounded-full border border-[var(--line)] bg-[var(--panel-2)] md:ml-0" role="group" aria-label="Zoom">
-            <button type="button" className="btn btn-ghost btn-icon" onClick={() => setZoomSignal((z) => ({ factor: 1 / 1.25, n: z.n + 1 }))} aria-label="Zoom out">
-              <Minus />
-            </button>
-            <button
-              type="button"
-              className="min-w-12 self-stretch rounded-md text-center text-[12px] text-[var(--t2)] tabular-nums hover:text-[var(--t1)]"
-              onClick={() => setFitSignal((n) => n + 1)}
-              title="Fit every frame"
-              aria-label={`Zoom ${Math.round(zoom * 100)}%. Fit every frame`}
-            >
-              {Math.round(zoom * 100)}%
-            </button>
-            <button type="button" className="btn btn-ghost btn-icon" onClick={() => setZoomSignal((z) => ({ factor: 1.25, n: z.n + 1 }))} aria-label="Zoom in">
-              <Plus />
-            </button>
-          </span>
-        </div>
         <button
           type="button"
-          className="btn btn-icon"
+          className="min-w-12 self-stretch rounded-md text-center text-[12px] text-[var(--t2)] tabular-nums hover:text-[var(--t1)]"
+          onClick={() => setFitSignal((n) => n + 1)}
+          title="Fit every frame"
+          aria-label={`Zoom ${Math.round(zoom * 100)}%. Fit every frame`}
+        >
+          {Math.round(zoom * 100)}%
+        </button>
+        <button type="button" className="btn btn-ghost btn-icon" onClick={() => setZoomSignal((z) => ({ factor: 1.25, n: z.n + 1 }))} aria-label="Zoom in">
+          <Plus />
+        </button>
+      </span>
+    </>
+  );
+  return (
+    <div className="flex h-full flex-col">
+      <header className={`flex shrink-0 items-center gap-1.5 px-2 py-1.5 sm:px-3 md:h-12 md:py-0 ${inBrine ? "-order-2" : ""}`}>
+        <button type="button" className="btn btn-ghost btn-icon shrink-0" onClick={() => go("/")} aria-label="Back to projects" title="Back to projects">
+          <ArrowLeft />
+        </button>
+        {link ? (
+          // The name is the way to "where this came from": on a phone there is no room for the session's chip.
+          <h1 className="flex min-w-0 text-[14px] font-semibold">
+            <button
+              type="button"
+              className="flex min-h-11 min-w-0 items-center gap-1.5 rounded-lg text-left md:min-h-0"
+              onClick={() => setAbout(true)}
+              title="Where this project came from"
+              aria-label={`${pv?.project.name ?? ""}, from the session ${link.session || "in Brine"}. About this copy`}
+            >
+              <span className="truncate">{pv?.project.name ?? "…"}</span>
+              <span className="chip chip-blue hidden min-w-0 shrink font-normal sm:inline-flex">
+                <span className="truncate">{link.session || "From Brine"}</span>
+              </span>
+            </button>
+          </h1>
+        ) : (
+          <h1 className="min-w-0 truncate text-[14px] font-semibold">{pv?.project.name ?? "…"}</h1>
+        )}
+        <DevChip dev={dev} compact={!!link} />
+        <span className="flex-1" />
+        {/* The canvas' tools: on a phone they float over the canvas, in reach of the thumb. */}
+        <div className="hidden items-center gap-1.5 md:flex">{tools}</div>
+        <button
+          type="button"
+          className="btn btn-icon shrink-0"
           disabled={!last || !!run}
           onClick={() => void undoLast()}
           aria-label={last ? `Undo: ${last.subject.replace(/^vicent: /, "")}` : "Undo"}
@@ -390,14 +495,40 @@ export function ProjectView({ id }: { id: string }) {
         <button type="button" className="btn btn-ghost btn-icon hidden md:inline-flex" onClick={() => setKeys(true)} aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">
           <Keyboard />
         </button>
-        <button type="button" className="btn btn-primary" disabled={!frames.length} onClick={() => setExporting(true)} aria-label="Export">
-          <Download /> <span className="hidden sm:inline">Export</span>
-        </button>
+        {link ? (
+          <>
+            <button type="button" className="btn btn-icon shrink-0" disabled={!frames.length} onClick={() => setExporting(true)} aria-label="Export" title="Export">
+              <Download />
+            </button>
+            <SendButton link={link} busy={!!run} sent={sent} onSend={sendToBrine} />
+          </>
+        ) : (
+          <button type="button" className="btn btn-primary" disabled={!frames.length} onClick={() => setExporting(true)} aria-label="Export">
+            <Download /> <span className="hidden sm:inline">Export</span>
+          </button>
+        )}
       </header>
+      {link && sent && (
+        <p className={`mx-2 mb-2 rounded-xl px-4 py-2 text-[13px] ${inBrine ? "-order-1" : ""} ${sent === "returned" ? "bg-[var(--green)]/10 text-[var(--green)]" : "bg-[var(--panel-2)] text-[var(--t2)]"}`} role="status">
+          {sent === "returned"
+            ? "Your changes are in the session now."
+            : "Brine is showing your changes for review. Nothing enters the session until you accept them there."}
+        </p>
+      )}
+      {link && link.missing.length > 0 && link.settings === 0 && !hideMissing && !sent && (
+        <div className={`card mx-2 mb-2 flex items-start justify-between gap-3 px-4 py-2.5 text-[13px] ${inBrine ? "-order-1" : ""}`} role="note">
+          <span>
+            The app's settings ({words(link.missing)}) did not come with the copy, so some screens may show sample data or a picture. To lend them, open the app from Brine again and allow it.
+          </span>
+          <button type="button" className="btn btn-ghost btn-icon -my-1.5 -mr-2 shrink-0" onClick={() => setHideMissing(true)} aria-label="Dismiss">
+            <X className="size-4" strokeWidth={1.6} />
+          </button>
+        </div>
+      )}
       {error && (
         <div className="card mx-2 mb-2 flex items-start justify-between gap-3 border-[var(--danger)]/40 px-4 py-2.5 text-[13px] text-[var(--danger)]" role="alert">
           <span>{error}</span>
-          <button type="button" className="text-[var(--t2)] hover:text-[var(--t1)]" onClick={() => setError("")} aria-label="Dismiss">
+          <button type="button" className="btn btn-ghost btn-icon -my-1.5 -mr-2 shrink-0" onClick={() => setError("")} aria-label="Dismiss">
             <X className="size-4" strokeWidth={1.6} />
           </button>
         </div>
@@ -428,7 +559,14 @@ export function ProjectView({ id }: { id: string }) {
             zoomSignal={zoomSignal}
             onZoom={setZoom}
             onView={() => setViewTick((n) => n + 1)}
+            screens={screens}
+            stillSrc={(fid) => `/api/projects/${id}/frames/${fid}/still`}
+            peek={peek}
+            onScreen={onScreen}
+            waiting={waitingWords(dev, !!link)}
           />
+          {/* On a phone the canvas' tools are here, over its lower edge. */}
+          {!pick && !taken && <div className="absolute inset-x-2 bottom-2 flex items-center gap-1.5 md:hidden">{tools}</div>}
           {!ready && !taken && <DevOverlay dev={dev} onRetry={() => api.open(id).then(setPV, fail)} />}
           {taken && (
             <div className="absolute inset-0 grid place-items-center bg-[var(--panel)] p-6">
@@ -497,6 +635,7 @@ export function ProjectView({ id }: { id: string }) {
               messages={messages}
               run={run}
               starters={starters(frames, history.length)}
+              working={handed ? "Vicent could not make this change in the code itself, so the agent is making it." : undefined}
               onSelect={
                 ready
                   ? () => {
@@ -579,6 +718,11 @@ export function ProjectView({ id }: { id: string }) {
           </dl>
         </Modal>
       )}
+      {about && link && (
+        <Modal title="From a Brine session" onClose={() => setAbout(false)}>
+          <AboutSession link={link} name={pv?.project.name ?? ""} />
+        </Modal>
+      )}
       {exporting && pv && <Export project={id} name={pv.project.name} frames={frames} onClose={() => setExporting(false)} />}
       {adding && pv && (
         <AddFrame
@@ -601,7 +745,80 @@ export function ProjectView({ id }: { id: string }) {
   );
 }
 
-function DevChip({ dev }: { dev: DevStatus }) {
+/** "a", "a and b", "a, b and c". */
+function words(list: string[]) {
+  if (list.length < 2) return list.join("");
+  return list.slice(0, -1).join(", ") + " and " + list[list.length - 1];
+}
+
+/** What an empty frame says while the app is not up. */
+function waitingWords(dev: DevStatus, guest: boolean) {
+  if (dev.state === "installing") return guest ? "Installing this app's packages. The first time takes a minute or two." : "Installing packages…";
+  if (dev.state === "failed") return "The app did not start here.";
+  return guest ? "Starting the app…" : "Starting…";
+}
+
+/** The main button of a project that came from a session, when there is something to send. */
+function SendButton({ link, busy, sent, onSend }: { link: SessionLink; busy: boolean; sent: string; onSend: () => void }) {
+  const n = link.unsent.files;
+  if (n === 0)
+    return (
+      <span className="chip shrink-0" title={sent === "returned" || link.returned ? "The session has everything you changed here" : "Nothing changed here yet"}>
+        {sent === "returned" || link.returned ? "Sent" : "No changes"}
+      </span>
+    );
+  return (
+    <button
+      type="button"
+      className="btn btn-primary shrink-0"
+      disabled={busy}
+      onClick={onSend}
+      title={busy ? "The agent is working: send when it is done" : `Send ${n} changed ${n === 1 ? "file" : "files"} to the session, for you to review there`}
+    >
+      <Send /> <span className="hidden sm:inline">Send to Brine</span>
+      <span className="sm:hidden">Send</span>
+      <span className="rounded-full bg-black/15 px-1.5 text-[12px] tabular-nums" aria-label={`${n} changed ${n === 1 ? "file" : "files"}`}>
+        {n}
+      </span>
+    </button>
+  );
+}
+
+/** What a project that came from a session is, in a person's words. */
+function AboutSession({ link, name }: { link: SessionLink; name: string }) {
+  const up = link.tunnel.ports.filter((p) => p.ok).map((p) => String(p.port));
+  const down = link.tunnel.ports.filter((p) => !p.ok);
+  const n = link.unsent.files;
+  return (
+    <div className="space-y-3 text-[13px] text-[var(--t2)]">
+      <p>
+        “{name}” is a copy of the app in your session <strong className="text-[var(--t1)]">{link.session || "in Brine"}</strong>
+        {link.app ? ` (${link.app})` : ""}. You change the copy here. Nothing enters the session's code until you send it and accept it there.
+      </p>
+      <p>
+        {n === 0
+          ? "There is nothing to send now."
+          : `${n} changed ${n === 1 ? "file" : "files"} not sent yet (+${link.unsent.additions} −${link.unsent.deletions}): ${link.unsent.names.slice(0, 6).join(", ")}${n > 6 ? "…" : ""}`}
+      </p>
+      <p>
+        {link.tunnel.connected && up.length > 0
+          ? `The copy talks to the session's own services (${up.length === 1 ? "port" : "ports"} ${words(up)}), so its screens show the same data.`
+          : "The copy is not connected to the session's services now. A screen that needs them shows sample data or a picture from the session."}
+        {down.map((p) => ` Port ${p.port} is not connected: ${p.reason ?? "it is in use"}.`).join("")}
+      </p>
+      <p>
+        {link.settings > 0
+          ? `The app's settings (${link.settings}) are lent to it while Vicent runs. They are not saved here, and the agent does not get them.`
+          : link.missing.length > 0
+            ? `The app's settings (${words(link.missing)}) are not here. Open the app from Brine again to allow them.`
+            : "The app has no settings files."}
+      </p>
+      {!link.direct && <p>Small edits (a text, a color) are made at once when Vicent finds where they are written; otherwise it asks the agent, and says so.</p>}
+    </div>
+  );
+}
+
+function DevChip({ dev, compact }: { dev: DevStatus; compact?: boolean }) {
   const text: Record<DevStatus["state"], string> = {
     stopped: "Stopped",
     installing: "Installing packages",
@@ -611,9 +828,9 @@ function DevChip({ dev }: { dev: DevStatus }) {
   };
   const kind = dev.state === "running" ? "chip-green" : dev.state === "failed" ? "chip-red" : dev.state === "stopped" ? "" : "chip-orange";
   return (
-    <span className={`chip ${kind}`} title={dev.error}>
+    <span className={`chip shrink-0 ${kind} ${compact ? "max-sm:[&>span:last-child]:hidden" : ""}`} title={dev.error ?? text[dev.state]}>
       <span className={dev.state === "running" ? "inline-block size-1.5 rounded-full bg-current" : dev.state === "failed" || dev.state === "stopped" ? "inline-block size-1.5 rounded-full bg-current" : "live-dot"} />
-      {text[dev.state]}
+      <span>{text[dev.state]}</span>
     </span>
   );
 }

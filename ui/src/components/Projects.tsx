@@ -228,7 +228,11 @@ export function Projects(props: { section: Section }) {
                               {shortPath(p.dir)}
                             </span>
                           )}
-                          {p.allowed ? (
+                          {p.from ? (
+                            <span className="chip chip-blue max-w-full" title={`A copy of the app in your Brine session ${p.from}`}>
+                              <span className="truncate">From {p.from}</span>
+                            </span>
+                          ) : p.allowed ? (
                             <span className="chip">Created {new Date(p.created).toLocaleDateString()}</span>
                           ) : (
                             <span className="chip chip-orange">Folder not allowed</span>

@@ -4,7 +4,7 @@ import { Markdown } from "./Markdown";
 import type { Message, RunInfo } from "../lib/api";
 
 /** The conversation with the agent about this project. */
-export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: string) => Promise<void>; onStop: () => void; intro?: ReactNode; placeholder?: string; starters?: string[]; onSelect?: () => void }) {
+export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: string) => Promise<void>; onStop: () => void; intro?: ReactNode; placeholder?: string; starters?: string[]; onSelect?: () => void; /** Why the agent is working, when the person did not ask it in the chat. */ working?: string }) {
   const [text, setText] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -63,8 +63,8 @@ export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: str
           <Bubble key={i} m={m} />
         ))}
         {p.run && (
-          <p className="chip chip-orange" role="status">
-            <span className="live-dot" /> Working on it. You can stop it below.
+          <p className={`chip chip-orange ${p.working ? "items-start rounded-xl py-1.5 text-left whitespace-normal [&>.live-dot]:mt-1" : ""}`} role="status">
+            <span className="live-dot" /> {p.working ?? "Working on it."} You can stop it below.
           </p>
         )}
         <div ref={end} />

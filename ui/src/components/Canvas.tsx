@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
-import type { Frame } from "../lib/api";
+import type { Frame, Screen } from "../lib/api";
 import { fit, fitPad, inside, openArea, pinch, showsSize, visible, zoomAt, zoomIn, type Point, type Rect, type View } from "../lib/canvas";
 
 /** The sandbox of a frame: the page runs, but cannot reach the UI around it. */
@@ -23,6 +23,16 @@ interface Props {
   /** Told whenever what the canvas shows moved (a pan, a zoom, a new size). */
   onView?: () => void;
   zoomSignal: { factor: number; n: number };
+  /** How each frame is shown (a picture from the session while its page is not up, a mark on sample data). */
+  screens?: Record<string, Screen>;
+  /** The address of a frame's picture from the session. */
+  stillSrc?: (id: string) => string;
+  /** Frames the person asked to see live, whatever state their page is in. */
+  peek?: string[];
+  /** "again": load the page again. "live": show the page as it is. "still": back to the picture. */
+  onScreen?: (id: string, action: "again" | "live" | "still") => void;
+  /** What stands in an empty frame while the app is not up. */
+  waiting?: string;
 }
 
 type Drag =
@@ -210,6 +220,10 @@ export function Canvas(p: Props) {
         {p.frames.map((f) => {
           const at = moving?.id === f.id ? moving : f;
           const show = visible({ ...f, ...at }, view, size.w, size.h);
+          const sc = p.screens?.[f.id];
+          const peeking = p.peek?.includes(f.id);
+          // The picture from the session covers the page while the page is not a screen.
+          const still = sc?.still && p.stillSrc && !peeking && (sc.view === "still" || !p.ready);
           return (
             <div key={f.id} className="absolute" style={{ left: at.x, top: at.y, width: f.width, height: f.height }}>
               <div
@@ -225,7 +239,7 @@ export function Canvas(p: Props) {
                 </span>
               </div>
               <div
-                className={`h-full w-full overflow-hidden bg-white shadow-[0_8px_40px_rgba(0,0,0,.45)] ${p.selected === f.id || p.highlight?.includes(f.id) ? "outline-2 outline-[var(--blue)]" : "outline-1 outline-[var(--line)]"}`}
+                className={`relative h-full w-full overflow-hidden bg-white shadow-[0_8px_40px_rgba(0,0,0,.45)] ${p.selected === f.id || p.highlight?.includes(f.id) ? "outline-2 outline-[var(--blue)]" : "outline-1 outline-[var(--line)]"}`}
                 style={{ outlineStyle: "solid" }}
               >
                 {p.preview && p.ready && show ? (
@@ -246,10 +260,17 @@ export function Canvas(p: Props) {
                     onPointerLeave={() => p.onFramePointer?.(f.id, false)}
                   />
                 ) : (
-                  <div className="grid h-full place-items-center bg-[var(--panel-2)] text-[var(--t3)]" style={{ fontSize: label * 1.2 }}>
-                    {p.ready ? "" : "Starting…"}
-                  </div>
+                  !still && (
+                    <div className="grid h-full place-items-center bg-[var(--panel-2)] p-[2em] text-center text-[var(--t2)]" style={{ fontSize: label * 1.2 }}>
+                      {p.ready ? "" : (sc?.reason ?? p.waiting ?? "Starting…")}
+                    </div>
+                  )
                 )}
+                {still && <img src={p.stillSrc!(f.id)} alt={`${f.name}, as the session shows it`} draggable={false} className="absolute inset-0 h-full w-full bg-white object-cover object-top" />}
+                {sc && (still || (sc.reason && sc.view === "live" && p.ready && !peeking) || peeking || sc.repairing) && (
+                  <FrameNote screen={sc} still={!!still} peeking={!!peeking} size={label} small={f.width * view.zoom < 200 ? "tiny" : f.width * view.zoom < 420} onAction={(a) => p.onScreen?.(f.id, a)} />
+                )}
+                {sc?.view === "sample" && <SampleMark screen={sc} size={label} />}
               </div>
             </div>
           );
@@ -257,6 +278,95 @@ export function Canvas(p: Props) {
       </div>
       {p.frames.length === 0 && (
         <p className="absolute inset-0 grid place-items-center text-[13px] text-[var(--t2)]">No frames yet: add one, or ask for screens in the chat.</p>
+      )}
+    </div>
+  );
+}
+
+/** Under a frame that is not plainly live: why, and what can be done. Sized like the frame's name, so it reads at any zoom. */
+function FrameNote({
+  screen,
+  still,
+  peeking,
+  size,
+  small,
+  onAction,
+}: {
+  screen: Screen;
+  still: boolean;
+  peeking: boolean;
+  size: number;
+  /** The frame is small on the screen: the short words only, the reason on hover (zoom in to read it). */
+  small: boolean | "tiny";
+  onAction: (a: "again" | "live" | "still") => void;
+}) {
+  // Too small to hold words and buttons: one short word, the rest once the person zooms in.
+  if (small === "tiny")
+    return (
+      <div className="absolute inset-x-0 bottom-0 truncate bg-[#0c0c0cee] px-[0.6em] py-[0.3em] text-center text-white" style={{ fontSize: size }} role="status" title={screen.reason}>
+        {screen.repairing ? "Working…" : peeking ? "As it is here" : still ? "Picture" : "Not live"}
+      </div>
+    );
+  const btn = "rounded-[0.6em] border border-white/25 px-[0.8em] py-[0.45em] font-medium hover:bg-white/10";
+  return (
+    <div
+      className="absolute inset-x-0 bottom-0 flex flex-wrap items-center gap-x-[0.9em] gap-y-[0.5em] bg-[#0c0c0cee] px-[1em] py-[0.7em] text-left text-white"
+      style={{ fontSize: size }}
+      role="status"
+      title={screen.reason}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <span className={`min-w-0 ${small ? "w-full truncate" : "flex-1 basis-[14em]"}`}>
+        <strong className="font-semibold">
+          {screen.repairing ? "Vicent is working on this screen. " : peeking ? "The page as it is here. " : still ? "A picture from the session. " : "Not live yet. "}
+        </strong>
+        {!small && <span className="text-white/75">{screen.reason}</span>}
+      </span>
+      {peeking ? (
+        <button type="button" className={btn} onClick={() => onAction("still")}>
+          Back to the picture
+        </button>
+      ) : (
+        <>
+          <button type="button" className={btn} onClick={() => onAction("again")}>
+            Try again
+          </button>
+          {still && (
+            <button type="button" className={btn} onClick={() => onAction("live")}>
+              {screen.trouble === "sign-in" ? "Sign in here" : "See the page"}
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** A small mark on a frame that shows sample data, with what was replaced. */
+function SampleMark({ screen, size }: { screen: Screen; size: number }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="absolute top-[0.6em] right-[0.6em] max-w-[80%] text-left" style={{ fontSize: size }} onPointerDown={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        className="ml-auto block rounded-full bg-[#0c0c0cdd] px-[0.9em] py-[0.35em] font-medium text-[#fbbf24]"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        title="Sample data stands in for what the app could not get here. It is not part of what you send to Brine."
+      >
+        Sample data
+      </button>
+      {open && (
+        <div className="mt-[0.4em] rounded-[0.8em] bg-[#0c0c0cee] p-[0.9em] text-white">
+          <p className="mb-[0.5em] text-white/75">Stands in for what the app could not get here. It is not part of what you send to Brine.</p>
+          <ul className="space-y-[0.2em] font-mono text-[0.92em]">
+            {(screen.samples ?? []).map((x) => (
+              <li key={x} className="break-all">
+                {x}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
   );

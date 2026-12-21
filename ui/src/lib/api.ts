@@ -23,6 +23,49 @@ export interface ProjectInfo {
   dir: string;
   created: string;
   allowed?: boolean;
+  /** The Brine session the project is a copy from. */
+  from?: string;
+}
+
+/** What changed in a project since the session last had it. */
+export interface Unsent {
+  files: number;
+  additions: number;
+  deletions: number;
+  names: string[];
+}
+
+/** Where a project came from, when it is the copy of a Brine session's app. */
+export interface SessionLink {
+  session: string;
+  unsent: Unsent;
+  /** Names of settings files the app expects that did not come. */
+  missing: string[];
+  returned?: string;
+  /** What serves the app ("Next.js"). */
+  app?: string;
+  /** Elements say where they are written, so small edits are made at once. */
+  direct: boolean;
+  /** The way to the session's own ports (its API, its database). */
+  tunnel: { connected: boolean; ports: { port: number; ok: boolean; reason?: string }[] };
+  /** How many of the app's settings Vicent holds now. */
+  settings: number;
+}
+
+/** How one frame is shown: the live page, the same with sample data, or a picture from the session. */
+export interface Screen {
+  id: string;
+  name: string;
+  path: string;
+  view: "live" | "sample" | "still";
+  reason: string;
+  /** There is a picture of this screen from the session. */
+  still: boolean;
+  trouble?: "build" | "page" | "blank" | "sign-in" | "requests";
+  samples?: string[];
+  failed?: { method: string; url: string; status: number }[];
+  /** Vicent is working on showing this screen live. */
+  repairing?: boolean;
 }
 
 export interface DevStatus {
@@ -46,6 +89,8 @@ export interface ProjectView {
   run?: RunInfo;
   presets: Preset[];
   tampered?: boolean;
+  brine?: SessionLink;
+  screens?: Screen[];
 }
 
 export interface Message {
@@ -166,6 +211,9 @@ export const api = {
   tokens: (id: string) => call<{ tokens: Token[] }>("GET", `/api/projects/${id}/tokens`),
   setToken: (id: string, path: string, value: string) => call<Token>("PATCH", `/api/projects/${id}/tokens`, { path, value }),
   components: (id: string) => call<{ components: Component[] }>("GET", `/api/projects/${id}/components`),
+  /** What the watch in a frame's page said: the daemon decides how the frame is shown. */
+  health: (id: string, fid: string, report: unknown) => call<{ screen?: Screen }>("POST", `/api/projects/${id}/frames/${fid}/health`, report),
+  screens: (id: string) => call<{ screens: Screen[] }>("GET", `/api/projects/${id}/screens`),
   undo: (id: string, commit: string) => call<{ commit: string }>("POST", `/api/projects/${id}/undo`, { commit }),
 };
 
