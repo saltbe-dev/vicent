@@ -98,6 +98,11 @@ func (p *Preview) sharedVisit(r *http.Request) visit {
 	v := visit{ancestors: "'none'", epoch: p.currentEpoch(), stale: true}
 	if ui, ok := embed.Origin(r.Header.Get(embed.HeaderUIOrigin)); ok {
 		v.ancestors = ui
+		// A frame is inside Vicent's UI, which is inside Brine's page, and
+		// a browser asks every page around a frame: both are named.
+		if parent, ok := embed.Origin(r.Header.Get(embed.HeaderParentOrigin)); ok && parent != ui {
+			v.ancestors += " " + parent
+		}
 		v.guard = true
 	}
 	for _, c := range r.Cookies() {

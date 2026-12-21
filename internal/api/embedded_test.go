@@ -360,7 +360,7 @@ func TestEmbeddedProjects(t *testing.T) {
 	if !strings.Contains(env, "PORT=") {
 		t.Fatalf("this is not the dev server's environment: %s", env)
 	}
-	if csp := strings.Join(resp.Header.Values("Content-Security-Policy"), "|"); csp != "frame-ancestors "+publicUI {
+	if csp := strings.Join(resp.Header.Values("Content-Security-Policy"), "|"); csp != "frame-ancestors "+publicUI+" "+parentOrigin {
 		t.Errorf("frames' CSP: %q", csp)
 	}
 	resp, body = e.req("GET", e.frames, "/api/me", nil, map[string]string{"X-Vicent-Embed": embedSecret})

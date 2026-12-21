@@ -79,8 +79,17 @@ func TestSharedFramingAndHeaders(t *testing.T) {
 	frame := map[string]string{"Sec-Fetch-Dest": "iframe", embed_ui: uiOrigin, "X-Vicent-Embed": "the-secret", "X-Vicent-Parent-Origin": "https://box.example.ts.net", "x-vicent-made-up": "1"}
 	resp := do("/", frame)
 	b := body(resp)
-	if csp := strings.Join(resp.Header.Values("Content-Security-Policy"), " | "); csp != "frame-ancestors "+uiOrigin {
+	// The UI and Brine's page around it: a browser checks every page a frame is in.
+	if csp := strings.Join(resp.Header.Values("Content-Security-Policy"), " | "); csp != "frame-ancestors "+uiOrigin+" https://box.example.ts.net" {
 		t.Errorf("CSP: %q", csp)
+	}
+	// Without Brine's origin, or with one that is none, only the UI is named.
+	for _, parent := range []string{"", "*", "https://evil.example https://other.example", "https://evil.example; frame-ancestors *"} {
+		resp := do("/", map[string]string{"Sec-Fetch-Dest": "iframe", embed_ui: uiOrigin, "X-Vicent-Parent-Origin": parent})
+		body(resp)
+		if csp := strings.Join(resp.Header.Values("Content-Security-Policy"), " | "); csp != "frame-ancestors "+uiOrigin {
+			t.Errorf("parent %q: CSP %q", parent, csp)
+		}
 	}
 	if !strings.Contains(b, "headers=[]") {
 		t.Errorf("the project's server saw the proxy's headers: %s", b)
