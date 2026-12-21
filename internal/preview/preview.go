@@ -7,6 +7,9 @@
 // UI's cookie, and cannot install a service worker or pin HTTPS on the host.
 // Into each page loaded in a frame goes Vicent's selector (pick.js), so the
 // person can point at an element or drag one; it talks only to the UI.
+//
+// Inside Brine (docs/brine-embed.md) there is one preview for whichever
+// project is open, on a fixed port behind Brine's proxy: see shared.go.
 package preview
 
 import (
@@ -23,8 +26,11 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/saltbe-dev/vicent/internal/embed"
 )
 
 // PickPath serves the selector.
@@ -49,6 +55,12 @@ type Preview struct {
 	upstream atomic.Int64
 	srv      *http.Server
 	ln       net.Listener
+
+	// The embedded mode's one preview (shared.go).
+	shared  bool
+	mu      sync.Mutex
+	project string
+	epoch   string
 }
 
 // Open listens on 127.0.0.1 (a free port) and serves the preview.
@@ -86,16 +98,50 @@ func (p *Preview) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		servePick(w, r)
 		return
 	}
+	if p.shared && r.URL.Path == GuardPath {
+		p.serveGuard(w, r)
+		return
+	}
 	if r.Header.Get("Service-Worker") != "" {
 		http.Error(w, "service workers are not allowed in Vicent's preview", http.StatusForbidden)
 		return
 	}
+	v := p.visit(r)
+	r = r.WithContext(context.WithValue(r.Context(), visitKey{}, v))
 	up := int(p.upstream.Load())
 	if up == 0 {
-		p.notRunning(w)
+		p.notRunning(w, v)
 		return
 	}
 	p.proxy(up).ServeHTTP(w, r)
+}
+
+// visit is what the preview decided about one request before passing it on.
+type visit struct {
+	// ancestors is who may frame the answer.
+	ancestors string
+	// guard: the page gets the script that empties the storage a project
+	// before this one left (shared.go).
+	guard bool
+	// stale: the request's cookies are from a project before this one.
+	// None of them goes on, and a page's answer takes them back.
+	stale bool
+	names []string
+	epoch string
+}
+
+type visitKey struct{}
+
+func visitOf(r *http.Request) visit {
+	v, _ := r.Context().Value(visitKey{}).(visit)
+	return v
+}
+
+func (p *Preview) visit(r *http.Request) visit {
+	if !p.shared {
+		return visit{ancestors: p.UIOrigin}
+	}
+	return p.sharedVisit(r)
 }
 
 func servePick(w http.ResponseWriter, r *http.Request) {
@@ -114,11 +160,11 @@ func servePick(w http.ResponseWriter, r *http.Request) {
 
 // notRunning is the page a frame shows until the dev server answers; it
 // tries again by itself.
-func (p *Preview) notRunning(w http.ResponseWriter) {
+func (p *Preview) notRunning(w http.ResponseWriter, v visit) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors "+p.UIOrigin)
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors "+v.ancestors)
 	w.WriteHeader(http.StatusServiceUnavailable)
 	fmt.Fprint(w, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2">`+
 		`<body style="font:14px system-ui;color:#71717a;display:grid;place-items:center;height:100vh;margin:0">`+
@@ -154,7 +200,17 @@ func (p *Preview) proxy(up int) http.Handler {
 				}
 			}
 			dropCookie(pr.Out.Header, p.Cookie)
-			if frameNavigation(pr.In) {
+			// The proxy's headers are for Vicent, not for the project's code.
+			embed.StripHeaders(pr.Out.Header)
+			v := visitOf(pr.In)
+			if p.shared {
+				if v.stale {
+					pr.Out.Header.Del("Cookie")
+				} else {
+					dropCookie(pr.Out.Header, EpochCookie)
+				}
+			}
+			if frameNavigation(pr.In) || (v.guard && navigation(pr.In)) {
 				pr.Out.Header.Del("Accept-Encoding") // a plain body, so the selector can go in
 			}
 		},
@@ -166,7 +222,7 @@ func (p *Preview) proxy(up int) http.Handler {
 			if errors.Is(err, context.Canceled) {
 				return
 			}
-			p.notRunning(w)
+			p.notRunning(w, visitOf(r))
 		},
 	}
 }
@@ -206,15 +262,19 @@ func (p *Preview) modify(resp *http.Response, up int) {
 	for _, k := range []string{"Clear-Site-Data", "Strict-Transport-Security", "Alt-Svc", "Service-Worker-Allowed", "X-Frame-Options"} {
 		h.Del(k)
 	}
-	// The site may not set the UI's cookie either.
+	// The site may not set the UI's cookie either (nor the preview's own).
 	if sc := h.Values("Set-Cookie"); len(sc) > 0 {
 		h.Del("Set-Cookie")
 		for _, c := range sc {
 			k, _, _ := strings.Cut(c, "=")
-			if strings.TrimSpace(k) != p.Cookie {
+			if k = strings.TrimSpace(k); k != p.Cookie && k != EpochCookie {
 				h.Add("Set-Cookie", c)
 			}
 		}
+	}
+	v := visitOf(resp.Request)
+	if p.shared {
+		p.sharedAnswer(resp, v)
 	}
 	// Only Vicent's UI may frame it: its own frame-ancestors go, ours comes.
 	csp := h.Values("Content-Security-Policy")
@@ -224,8 +284,8 @@ func (p *Preview) modify(resp *http.Response, up int) {
 			h.Add("Content-Security-Policy", v)
 		}
 	}
-	h.Add("Content-Security-Policy", "frame-ancestors "+p.UIOrigin)
-	injectPick(resp)
+	h.Add("Content-Security-Policy", "frame-ancestors "+v.ancestors)
+	injectPick(resp, v)
 }
 
 func withoutFrameAncestors(csp string) string {
@@ -273,9 +333,26 @@ func frameNavigation(r *http.Request) bool {
 	return r.Method == http.MethodGet && r.Header.Get("Sec-Fetch-Dest") == "iframe"
 }
 
-// injectPick puts the selector's tag into an HTML page loaded in a frame.
-func injectPick(resp *http.Response) {
-	if !frameNavigation(resp.Request) || resp.StatusCode != http.StatusOK || resp.Body == nil {
+// navigation is a page loaded in a frame or in a tab.
+func navigation(r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	d := r.Header.Get("Sec-Fetch-Dest")
+	return d == "iframe" || d == "document" || r.Header.Get("Sec-Fetch-Mode") == "navigate"
+}
+
+// injectPick puts the selector's tag into an HTML page loaded in a frame
+// (and, in the shared preview, the storage guard's into every page).
+func injectPick(resp *http.Response, v visit) {
+	tags := ""
+	if v.guard && navigation(resp.Request) {
+		tags = guardTag
+	}
+	if frameNavigation(resp.Request) {
+		tags += pickTag
+	}
+	if tags == "" || resp.StatusCode != http.StatusOK || resp.Body == nil {
 		return
 	}
 	if ce := resp.Header.Get("Content-Encoding"); ce != "" && ce != "identity" {
@@ -296,7 +373,7 @@ func injectPick(resp *http.Response) {
 		return
 	}
 	orig.Close()
-	out := Inject(body)
+	out := inject(body, tags)
 	resp.Body = io.NopCloser(bytes.NewReader(out))
 	resp.ContentLength = int64(len(out))
 	resp.Header.Set("Content-Length", strconv.Itoa(len(out)))
@@ -306,7 +383,9 @@ func injectPick(resp *http.Response) {
 
 // Inject puts the selector's tag right after <head> (else <html>, else at
 // the start), so it runs before the page's own scripts.
-func Inject(page []byte) []byte {
+func Inject(page []byte) []byte { return inject(page, pickTag) }
+
+func inject(page []byte, tags string) []byte {
 	lower := bytes.ToLower(page)
 	at := 0
 	for _, tag := range []string{"<head", "<html"} {
@@ -317,9 +396,9 @@ func Inject(page []byte) []byte {
 			}
 		}
 	}
-	out := make([]byte, 0, len(page)+len(pickTag))
+	out := make([]byte, 0, len(page)+len(tags))
 	out = append(out, page[:at]...)
-	out = append(out, pickTag...)
+	out = append(out, tags...)
 	return append(out, page[at:]...)
 }
 
