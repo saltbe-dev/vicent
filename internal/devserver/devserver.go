@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/saltbe-dev/vicent/internal/clienv"
 	"io"
 	"net"
 	"os"
@@ -378,7 +379,8 @@ func (s *Server) execIn(ctx context.Context, dir string, argv, env []string) err
 	}
 	cmd := exec.Command(bin, argv[1:]...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), env...)
+	// The app gets what it was lent (env), never an AI CLI's sign-in.
+	cmd.Env = append(clienv.Strip(os.Environ()), env...)
 	setGroup(cmd)
 	pr, pw := io.Pipe()
 	cmd.Stdout, cmd.Stderr = pw, pw
