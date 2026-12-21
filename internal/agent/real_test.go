@@ -1,0 +1,156 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Real runs: each CLI installed here, started by its runner as Vicent
+// starts it, against a fake model server that asks for Vicent's read_project_file
+// on hello.txt and then says what it read. It shows the CLI took Vicent's
+// MCP server, approved its tool, ran it, and that the runner read its
+// stream. Skipped for a CLI that is not installed.
+
+// fakeModel answers as the OpenAI Responses API (Codex) and as the Gemini
+// API (Gemini CLI, Antigravity's gateway).
+func fakeModel(t *testing.T) string {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body := string(b)
+		// What the tool answered, once it has.
+		said := ""
+		if i := strings.Index(body, "HELLO-FROM-FILE"); i >= 0 {
+			said = "HELLO-FROM-FILE"
+		}
+		if strings.Contains(r.URL.Path, "GenerateContent") || strings.Contains(r.URL.Path, "generateContent") {
+			part := `{"text":"The file says ` + said + `."}`
+			switch {
+			case said != "":
+			case strings.Contains(body, `"call_mcp_tool"`):
+				part = `{"functionCall":{"name":"call_mcp_tool","args":{"ServerName":"vicent","ToolName":"read_project_file","Arguments":{"path":"hello.txt"}}}}`
+			case strings.Contains(body, `"mcp_vicent_read_project_file"`):
+				part = `{"functionCall":{"name":"mcp_vicent_read_project_file","args":{"path":"hello.txt"}}}`
+			}
+			out := `{"candidates":[{"content":{"role":"model","parts":[` + part + `]},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":3,"totalTokenCount":8}}`
+			if strings.Contains(r.URL.Path, "stream") {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprintf(w, "data: %s\r\n\r\n", out)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, out)
+			return
+		}
+		if !strings.HasSuffix(r.URL.Path, "/responses") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		ev := func(name, data string) { fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, data) }
+		ev("response.created", `{"type":"response.created","response":{"id":"resp_1"}}`)
+		if said == "" && strings.Contains(body, `"mcp__vicent"`) {
+			ev("response.output_item.done", `{"type":"response.output_item.done","item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"read_project_file","namespace":"mcp__vicent","arguments":"{\"path\":\"hello.txt\"}"}}`)
+		} else {
+			text := "The file says " + said + "."
+			ev("response.output_item.done", `{"type":"response.output_item.done","item":{"type":"message","role":"assistant","id":"msg_1","content":[{"type":"output_text","text":"`+text+`"}]}}`)
+		}
+		ev("response.completed", `{"type":"response.completed","response":{"id":"resp_1","usage":{"input_tokens":5,"output_tokens":3,"total_tokens":8}}}`)
+	})}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	return "http://" + ln.Addr().String()
+}
+
+// vicentBin builds Vicent, the MCP server the CLIs start.
+func vicentBin(t *testing.T) string {
+	bin := filepath.Join(t.TempDir(), "vicent")
+	cmd := exec.Command("go", "build", "-o", bin, "../../cmd/vicent")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	return bin
+}
+
+func TestRealCLIs(t *testing.T) {
+	var have []string
+	for _, id := range []string{Codex, Gemini, Antigravity} {
+		if _, err := exec.LookPath(id); err == nil {
+			have = append(have, id)
+		}
+	}
+	if len(have) == 0 {
+		t.Skip("no CLI other than Claude Code is installed here")
+	}
+	url := fakeModel(t)
+	self := vicentBin(t)
+	for _, id := range have {
+		t.Run(id, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			project := t.TempDir()
+			os.WriteFile(filepath.Join(project, "hello.txt"), []byte("HELLO-FROM-FILE\n"), 0o644)
+			os.WriteFile(filepath.Join(project, ".env"), []byte("SECRET=never\n"), 0o600)
+			r := &Runner{Self: self, RunsDir: filepath.Join(home, "runs")}
+			req := Request{CLI: id, ProjectID: "p1", Dir: project, Prompt: "Read hello.txt"}
+			switch id {
+			case Codex:
+				t.Setenv("CODEX_HOME", filepath.Join(home, "codex"))
+				os.MkdirAll(filepath.Join(home, "codex"), 0o700)
+				t.Setenv("FAKE_KEY", "sk-fake")
+				r.Extra = map[string][]string{Codex: {"-c", "model_provider=fake", "-c", `model_providers.fake.name="fake"`,
+					"-c", `model_providers.fake.base_url="` + url + `/v1"`, "-c", `model_providers.fake.env_key="FAKE_KEY"`,
+					"-c", `model_providers.fake.wire_api="responses"`}}
+				req.Model = "test-model"
+			case Gemini:
+				os.MkdirAll(filepath.Join(home, ".gemini"), 0o700)
+				os.WriteFile(filepath.Join(home, ".gemini", "settings.json"), []byte(`{"security":{"auth":{"selectedType":"gemini-api-key"}}}`), 0o600)
+				t.Setenv("GEMINI_API_KEY", "fake")
+				t.Setenv("GOOGLE_GEMINI_BASE_URL", url)
+				req.Model = "gemini-test"
+			case Antigravity:
+				t.Setenv("AGY_LLM_GATEWAY_URL", url)
+				t.Setenv("AGY_LLM_GATEWAY_API_KEY", "fake")
+			}
+			var tools []string
+			ctx, cancel := contextTimeout(90 * time.Second)
+			defer cancel()
+			res, err := r.Run(ctx, req, func(m Message) {
+				if m.Kind == "tool" {
+					tools = append(tools, m.Text)
+				}
+			})
+			if err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			if !strings.Contains(res.Text, "HELLO-FROM-FILE") || strings.Join(tools, ",") != "Read hello.txt" || res.Session == "" {
+				t.Fatalf("text %q tools %q session %q", res.Text, tools, res.Session)
+			}
+			// The conversation goes on where it was.
+			req.Session, req.Prompt = res.Session, "Again"
+			res2, err := r.Run(ctx, req, func(Message) {})
+			if err != nil || res2.Session != res.Session {
+				t.Fatalf("resume: %v, session %q then %q", err, res.Session, res2.Session)
+			}
+			b, _ := json.Marshal(res2)
+			t.Logf("%s: %s", id, b)
+		})
+	}
+}
+
+func contextTimeout(d time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), d)
+}

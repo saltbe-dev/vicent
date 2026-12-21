@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowUp, Check, ChevronRight, Square } from "lucide-react";
 import { Markdown } from "./Markdown";
-import type { Message, RunInfo } from "../lib/api";
+import type { Choice, Message, RunInfo } from "../lib/api";
+import { LimitCard } from "./ModelPicker";
 
 /** The conversation with the agent about this project. */
-export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: string) => Promise<void>; onStop: () => void; intro?: ReactNode; placeholder?: string; starters?: string[]; onSelect?: () => void; /** Why the agent is working, when the person did not ask it in the chat. */ working?: string }) {
+export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: string) => Promise<void>; onStop: () => void; intro?: ReactNode; placeholder?: string; starters?: string[]; onSelect?: () => void; /** Why the agent is working, when the person did not ask it in the chat. */ working?: string;
+  /** The model picker, in the field's corner. */ picker?: ReactNode;
+  /** The project, for the limit card's list of who can take over. */ project?: string;
+  /** Another model takes the stopped request over. */ onContinue?: (c: Choice) => Promise<void>;
+}) {
   const [text, setText] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -59,9 +64,9 @@ export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: str
             )}
           </div>
         )}
-        {p.messages.map((m, i) => (
-          <Bubble key={i} m={m} />
-        ))}
+        {p.messages.map((m, i) =>
+          m.kind === "limit" ? <LimitCard key={i} m={m} project={p.project} onContinue={i === p.messages.length - 1 && !p.run ? p.onContinue : undefined} /> : <Bubble key={i} m={m} />,
+        )}
         {p.run && (
           <p className={`chip chip-orange ${p.working ? "items-start rounded-xl py-1.5 text-left whitespace-normal [&>.live-dot]:mt-1" : ""}`} role="status">
             <span className="live-dot" /> {p.working ?? "Working on it."} You can stop it below.
@@ -70,7 +75,7 @@ export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: str
         <div ref={end} />
       </div>
       <form
-        className="field-box m-3 flex items-end gap-2 p-2"
+        className="field-box m-3 flex flex-col gap-1 p-2"
         onSubmit={(e) => {
           e.preventDefault();
           void send();
@@ -80,7 +85,7 @@ export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: str
           ref={field}
           rows={2}
           aria-label="Message to the agent"
-          className="field-text quiet min-h-0 flex-1 resize-none bg-transparent px-2 py-1 text-[13px] placeholder:text-[var(--t3)]"
+          className="field-text quiet w-full resize-none bg-transparent px-2 py-1 text-[13px] placeholder:text-[var(--t3)]"
           placeholder={p.run ? "Wait for the agent, or stop it" : (p.placeholder ?? "Ask for a change…")}
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -91,15 +96,18 @@ export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: str
             }
           }}
         />
-        {p.run ? (
-          <button type="button" className="btn" onClick={p.onStop}>
-            <Square /> Stop
-          </button>
-        ) : (
-          <button className="btn btn-primary btn-icon" disabled={!text.trim()} aria-label="Send">
-            <ArrowUp />
-          </button>
-        )}
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">{p.picker}</div>
+          {p.run ? (
+            <button type="button" className="btn" onClick={p.onStop}>
+              <Square /> Stop
+            </button>
+          ) : (
+            <button className="btn btn-primary btn-icon" disabled={!text.trim()} aria-label="Send">
+              <ArrowUp />
+            </button>
+          )}
+        </div>
       </form>
     </div>
   );
@@ -114,7 +122,12 @@ function Bubble({ m }: { m: Message }) {
     case "error":
       return <p className="rounded-2xl border border-[var(--danger)]/40 px-3.5 py-2.5 text-[13px] [overflow-wrap:anywhere] text-[var(--danger)]">{m.text}</p>;
     case "done":
-      return m.text ? <Markdown text={m.text} /> : null;
+      return (
+        <>
+          {m.text && <Markdown text={m.text} />}
+          {m.model && <p className="text-[11.5px] text-[var(--t3)]">{m.model}</p>}
+        </>
+      );
     default:
       return <Markdown text={m.text} className="text-[var(--t2)]" />;
   }

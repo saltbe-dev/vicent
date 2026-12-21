@@ -387,6 +387,7 @@ const UI='%s',f=document.getElementById('f'),log=document.getElementById('log'),
 const say=t=>log.textContent=t;
 let cur=null;
 addEventListener('message',async e=>{if(e.origin!==UI||e.source!==f.contentWindow)return;msgs.push(e.data);say(JSON.stringify(e.data));
+  if(e.data&&e.data.vicentConnect){document.getElementById('log').textContent='Brine would open Accounts to connect '+e.data.vicentConnect.cli;return}
   if(e.data&&e.data.vicentSend){const id=e.data.vicentSend.project;const r=await(await fetch('/standin/review?project='+id)).json();
     if(r.error){say(r.error);return}if(r.nothing){say('nothing to review');return}
     cur={id,base:r.base,head:r.head};document.getElementById('stat').textContent=r.stat;document.getElementById('diff').textContent=r.diff;d.showModal()}});
@@ -403,7 +404,22 @@ func main() {
 	var list appFlags
 	file := flag.String("secret-file", "", "a copy of the secret Vicent was started with")
 	flag.Var(&list, "app", "name=repo:folder:paths[:preview][+port…]")
+	clis := flag.String("clis", "", "a JSON file of the AI CLIs, sent as PUT /api/brine/clis at start")
 	flag.Parse()
+	if *clis != "" {
+		go func() {
+			b, err := os.ReadFile(*clis)
+			if err != nil {
+				log.Fatal(err)
+			}
+			for range 60 {
+				if resp, _, err := call("PUT", "/api/brine/clis", bytes.NewReader(b), "application/json"); err == nil && resp.StatusCode == 200 {
+					return
+				}
+				time.Sleep(time.Second)
+			}
+		}()
+	}
 	b, err := os.ReadFile(*file)
 	if err != nil {
 		log.Fatal(err)

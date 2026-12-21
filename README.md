@@ -16,8 +16,9 @@ it uses your own AI subscriptions and keys, and your files stay on your machine.
   for a photo, apply it to hundreds of photos at once. Originals are never touched.
 - **Video.** Cut silences, cut by transcript, add captions, a LUT or a 9:16 reframe, with a
   real-time proxy preview and a full-quality export. Motion graphics written in code.
-- **Any AI.** Claude through its official CLI directs the edits; other models write code or
-  generate images and video with your own keys, always with the estimated cost first.
+- **Any AI.** Your own official CLI does the edits: Claude Code, Codex, Gemini CLI or
+  Antigravity, with the model you pick next to where you write. When one reaches its plan's
+  limit, another you have takes the conversation over, if you say so.
 - **Your apps, connected.** Finds Figma, Premiere, DaVinci Resolve, Photoshop, Lightroom and
   Blender on your computer and sets them up for the AI, after you approve.
 - **Works with [Brine](https://github.com/saltbe-dev/brine)**, on the same computer or on
@@ -107,7 +108,8 @@ pnpm test && pnpm typecheck                 # UI
 VICENT_DEV_DAEMON=http://127.0.0.1:7633 pnpm dev   # UI with hot reload, against a running core
 ```
 
-`VICENT_DATA_DIR` moves all state; `VICENT_CLAUDE_BIN` picks the Claude Code binary;
+`VICENT_DATA_DIR` moves all state; `VICENT_CLAUDE_BIN`, `VICENT_CODEX_BIN`,
+`VICENT_GEMINI_BIN` and `VICENT_AGY_BIN` pick the CLIs' programs;
 `VICENT_LISTEN` the web address (127.0.0.1 only for now); `VICENT_BROWSER` the browser
 that renders frames to images (`VICENT_BROWSER_NO_SANDBOX=1` only in containers that
 cannot give it a sandbox). Without a browser, the screenshot test is skipped.
@@ -139,8 +141,8 @@ internal/api            the web UI's API (cookie, same-origin) and the owner-onl
 internal/project        vicent.json (frames), the app template, the Vite plugin that marks source locations
 internal/devserver      each project's dev server: install, start on a free port, stop
 internal/preview        each project's preview origin; injects Vicent's Select (pick.js)
-internal/agent          one headless Claude Code run per request, with the Vicent MCP
-internal/mcpserver      the Vicent MCP server (frame tools, screenshots; video tools), talking to the daemon
+internal/agent          one headless run of the chosen CLI per request, with the Vicent MCP
+internal/mcpserver      the Vicent MCP server (frame tools, screenshots; video tools; file tools), talking to the daemon
 internal/shot           renders frames in a headless browser at their sizes: PNG, PDF, slide text
 internal/pptx           writes PowerPoint decks (Office Open XML) from rendered frames
 internal/photo          the photo pipeline: decode, Lightroom develop settings, LUTs, .xmp/.atn readers

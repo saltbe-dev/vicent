@@ -105,11 +105,37 @@ export interface ProjectView {
 }
 
 export interface Message {
-  kind: "user" | "text" | "tool" | "done" | "error";
+  kind: "user" | "text" | "tool" | "done" | "error" | "limit";
   text: string;
   /** A tool's technical side: the tool and the file. */
   detail?: string;
+  /** Who wrote a reply: "Claude Code · Opus". */
+  model?: string;
+  /** For a "limit": when the model comes back. */
+  resets?: string;
   at: string;
+}
+
+/** An AI CLI Vicent can start, and its models ("" is the CLI's own default). */
+export interface CLI {
+  id: string;
+  name: string;
+  connected: boolean;
+  limited?: boolean;
+  resets_at?: string;
+  models: { id: string; name: string; cheap?: boolean }[];
+}
+
+export interface Choice {
+  cli: string;
+  model: string;
+}
+
+export interface Models {
+  clis: CLI[];
+  choice: Choice;
+  name: string;
+  embedded: boolean;
 }
 
 export interface HistoryEntry {
@@ -192,6 +218,9 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const api = {
+  models: (project?: string) => call<Models>("GET", `/api/models${project ? `?project=${project}` : ""}`),
+  setModel: (project: string | undefined, c: Choice) => call<{ choice: Choice; name: string }>("PUT", "/api/models", { project, ...c }),
+  continueWith: (id: string, c: Choice) => call<RunInfo>("POST", `/api/projects/${id}/continue`, c),
   signIn: (token: string) => call<{ ok: boolean }>("POST", "/api/auth", { token }),
   me: () => call<{ ok: boolean; embedded?: boolean; parent?: string; preview?: string }>("GET", "/api/me"),
   status: () => call<Status>("GET", "/api/status"),

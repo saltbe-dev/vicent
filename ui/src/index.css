@@ -216,6 +216,25 @@ body {
     background: transparent;
     border-color: transparent;
   }
+  /* The AI model, in the corner of a field: small, plain, a press away. */
+  .model-btn {
+    display: inline-flex;
+    max-width: 100%;
+    align-items: center;
+    gap: 0.25rem;
+    height: 2rem;
+    border-radius: 9px;
+    padding-inline: 0.5rem;
+    font-size: 12.5px;
+    color: var(--t2);
+  }
+  .model-btn:hover:not(:disabled) {
+    color: var(--t1);
+    background: var(--panel-3);
+  }
+  .model-btn:disabled {
+    opacity: 0.55;
+  }
   .input {
     width: 100%;
     border-radius: 12px;
@@ -381,6 +400,9 @@ body {
 /* Fingers: everything to press is at least 44 px, and fields are 16 px so
    the phone does not zoom into them. */
 @media (pointer: coarse), (max-width: 640px) {
+  .model-btn {
+    height: 2.75rem;
+  }
   .btn,
   .field {
     height: 2.75rem;

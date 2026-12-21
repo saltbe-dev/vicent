@@ -19,8 +19,13 @@ type Project struct {
 	Name    string    `json:"name"`
 	Dir     string    `json:"dir"`
 	Created time.Time `json:"created"`
-	// Session is the agent's conversation, resumed on the next request.
-	Session string `json:"session,omitempty"`
+	// Session is the agent's conversation, resumed on the next request,
+	// and SessionCLI the CLI it is a conversation of ("": Claude Code).
+	Session    string `json:"session,omitempty"`
+	SessionCLI string `json:"session_cli,omitempty"`
+	// Model is the CLI and model the person chose for this project (nil:
+	// the last one they chose anywhere).
+	Model *Choice `json:"model,omitempty"`
 	// Guard is the fingerprint of the project's .git (config, hooks) Vicent
 	// last saw; git does not run there while it differs.
 	Guard string `json:"guard,omitempty"`
@@ -73,6 +78,16 @@ type data struct {
 	Folders  []string  `json:"folders"`
 	Projects []Project `json:"projects"`
 	Trash    []Trashed `json:"trash,omitempty"`
+	// LastModel is the last CLI and model chosen: new projects, photos
+	// and videos start with it.
+	LastModel *Choice `json:"last_model,omitempty"`
+}
+
+// Choice is a CLI ("claude", "codex", "gemini", "agy") and a model of it
+// ("" is the CLI's own default).
+type Choice struct {
+	CLI   string `json:"cli"`
+	Model string `json:"model"`
 }
 
 // Trashed is a project the person deleted: out of the list, and for 30
@@ -262,17 +277,44 @@ func (s *Store) SetBrine(id string, change func(*Brine)) error {
 	return ErrNoProject
 }
 
-// SetSession remembers the agent's conversation of a project.
-func (s *Store) SetSession(id, session string) error {
+// SetSession remembers the agent's conversation of a project, and the CLI
+// it is a conversation of.
+func (s *Store) SetSession(id, session, cli string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.d.Projects {
 		if s.d.Projects[i].ID == id {
 			s.d.Projects[i].Session = session
+			s.d.Projects[i].SessionCLI = cli
 			return s.save()
 		}
 	}
 	return ErrNoProject
+}
+
+// SetModel remembers the choice of a project (id "" for none) and as the
+// last choice.
+func (s *Store) SetModel(id string, c Choice) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.d.LastModel = &c
+	for i := range s.d.Projects {
+		if s.d.Projects[i].ID == id {
+			s.d.Projects[i].Model = &c
+		}
+	}
+	return s.save()
+}
+
+// LastModel is the last choice made, or nil.
+func (s *Store) LastModel() *Choice {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.d.LastModel == nil {
+		return nil
+	}
+	c := *s.d.LastModel
+	return &c
 }
 
 // RemoveProject forgets a project. Its folder is not touched.

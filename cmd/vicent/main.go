@@ -136,7 +136,8 @@ func up(args []string) error {
 	if err != nil {
 		return err
 	}
-	runner := &agent.Runner{Bin: envOr("VICENT_CLAUDE_BIN", "claude"), Self: self, RunsDir: paths.Runs(dir)}
+	runner := &agent.Runner{Bin: envOr("VICENT_CLAUDE_BIN", "claude"), Self: self, RunsDir: paths.Runs(dir), Bins: map[string]string{
+		agent.Codex: envOr("VICENT_CODEX_BIN", "codex"), agent.Gemini: envOr("VICENT_GEMINI_BIN", "gemini"), agent.Antigravity: envOr("VICENT_AGY_BIN", "agy")}}
 	srv := api.New(st, events.New(), runner, key, log)
 	srv.Data = dir
 	srv.Shooter = &shot.Shooter{TempDir: filepath.Join(dir, "tmp"), NoSandbox: os.Getenv("VICENT_BROWSER_NO_SANDBOX") == "1"}

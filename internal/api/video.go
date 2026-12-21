@@ -58,6 +58,8 @@ type videoChat struct {
 	run     *run
 	chat    []agent.Message
 	session string
+	// cli is the CLI the session is a conversation of.
+	cli string
 }
 
 // OpenVideos opens the videos in Vicent's data. ff may be nil (no ffmpeg).
@@ -1088,31 +1090,50 @@ func (s *Server) askVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	c.run = rn
 	session := c.session
+	ch := s.choiceOf("")
+	if session != "" && c.cli != ch.CLI {
+		// Another CLI's conversation: this one takes it over.
+		var lines []string
+		for _, m := range c.chat {
+			if (m.Kind == "user" || m.Kind == "done" || m.Kind == "text") && m.Text != "" {
+				lines = append(lines, map[bool]string{true: "Person: ", false: "Agent: "}[m.Kind == "user"]+m.Text)
+			}
+		}
+		if len(lines) > 30 {
+			lines = lines[len(lines)-30:]
+		}
+		text = "<handover>\nThis video's conversation was with another AI model; you take it over. What was said:\n" + strings.Join(lines, "\n") + "\nThe edit as it is now: ask video_info.\n</handover>\n\n" + text
+		session = ""
+	}
 	vs.mu.Unlock()
 	user := agent.Message{Kind: "user", Text: text, At: time.Now().UTC()}
 	vs.addMessage(id, user)
 	s.Hub.Publish(events.Event{Type: "video.message", Data: map[string]any{"id": id, "message": user}})
 	s.Hub.Publish(events.Event{Type: "video.run", Data: map[string]any{"id": id, "state": "running", "run": rn.view()}})
-	go s.runVideoAgent(ctx, id, rn, text, session)
+	go s.runVideoAgent(ctx, id, rn, text, session, ch)
 	writeJSON(w, http.StatusAccepted, rn.view())
 }
 
-func (s *Server) runVideoAgent(ctx context.Context, id string, rn *run, prompt, session string) {
+func (s *Server) runVideoAgent(ctx context.Context, id string, rn *run, prompt, session string, ch agent.Choice) {
 	vs := s.Videos
 	defer rn.cancel()
+	name := s.modelName(ch)
 	emit := func(m agent.Message) {
+		if m.Kind == "text" || m.Kind == "done" {
+			m.Model = name
+		}
 		vs.addMessage(id, m)
 		s.Hub.Publish(events.Event{Type: "video.message", Data: map[string]any{"id": id, "message": m}})
 	}
 	// The agent works in the video's own folder in Vicent's data: nothing
 	// of the person's is there.
 	dir := filepath.Join(vs.Store.Dir, id)
-	res, err := s.Runner.Run(ctx, agent.Request{Video: id, Dir: dir, Prompt: prompt, Session: session}, emit)
+	res, err := s.Runner.Run(ctx, agent.Request{CLI: ch.CLI, Model: ch.Model, Video: id, Dir: dir, Prompt: prompt, Session: session}, emit)
 	vs.mu.Lock()
 	if c := vs.chats[id]; c != nil {
 		c.run = nil
 		if res.Session != "" {
-			c.session = res.Session
+			c.session, c.cli = res.Session, ch.CLI
 		}
 	}
 	vs.mu.Unlock()
@@ -1123,6 +1144,11 @@ func (s *Server) runVideoAgent(ctx context.Context, id string, rn *run, prompt, 
 	case errors.Is(err, context.DeadlineExceeded):
 		state = "error"
 		err = errors.New("the request took too long and was stopped")
+	case errors.As(err, new(*agent.LimitError)):
+		var le *agent.LimitError
+		errors.As(err, &le)
+		state = "limit"
+		emit(s.limitMessage(le))
 	case err != nil:
 		state = "error"
 	}

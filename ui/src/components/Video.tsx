@@ -68,6 +68,7 @@ import { embed } from "../lib/embed";
 import { sizeText } from "../lib/upload";
 import { SendingList, useDrop, useSending } from "./Sending";
 import { useMedia, useRoom } from "../lib/room";
+import { ModelPicker } from "./ModelPicker";
 import { HistoryList, PresetPicker, Range } from "./Photos";
 
 /** The videos: added from the allowed folders, prepared, opened to edit. */
@@ -688,7 +689,7 @@ export function VideoEditor({ video, onBack }: { video: Video; onBack: () => voi
                 placeholder="Ask for an edit…"
                 intro={
                   <div className="space-y-2 text-[13px] text-[var(--t2)]">
-                    <p>Ask Claude to edit: “cut the pauses”, “a warm film look”, “make it 9:16 for reels”, “add a title at the start”.</p>
+                    <p>Ask the AI to edit: “cut the pauses”, “a warm film look”, “make it 9:16 for reels”, “add a title at the start”.</p>
                     <p>Each change shows at once and is a step you can undo.</p>
                   </div>
                 }
@@ -696,6 +697,13 @@ export function VideoEditor({ video, onBack }: { video: Video; onBack: () => voi
                   await videoApi.ask(video.id, text).then((r) => setRun(r), fail);
                 }}
                 onStop={() => void videoApi.cancel(video.id)}
+                picker={<ModelPicker />}
+                onContinue={async (c) => {
+                  // The video's last request, asked again of the model that takes over.
+                  const last = [...messages].reverse().find((m) => m.kind === "user");
+                  await api.setModel(undefined, c).catch(fail);
+                  if (last) await videoApi.ask(video.id, last.text).then((r) => setRun(r), fail);
+                }}
               />
             ) : (
               <div className="min-h-0 flex-1 overflow-y-auto p-4">

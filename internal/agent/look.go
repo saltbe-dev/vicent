@@ -30,10 +30,17 @@ func LookArgs(mcpConfig string) []string {
 
 const lookDisallowed = "Bash,Edit,MultiEdit,Write,NotebookEdit,WebFetch,WebSearch,Task,Glob,Grep,TodoWrite"
 
-// Look asks the person's Claude Code a question about the pictures in dir
-// (a folder Vicent made for it): it may only read there. The answer is
-// Claude's final text.
-func (r *Runner) Look(ctx context.Context, dir, prompt string) (string, error) {
+// Look asks the chosen CLI (with the cheap model of it the caller picked)
+// a question about the pictures in dir (a folder Vicent made for it): it
+// may only read there. The answer is its final text.
+func (r *Runner) Look(ctx context.Context, ch Choice, dir, prompt string) (string, error) {
+	if ch.CLI != "" && ch.CLI != Claude {
+		res, err := r.Run(ctx, Request{CLI: ch.CLI, Model: ch.Model, Dir: dir, Prompt: prompt, Look: true}, func(Message) {})
+		if err != nil {
+			return "", err
+		}
+		return res.Text, nil
+	}
 	bin, err := exec.LookPath(r.Bin)
 	if err != nil {
 		return "", errors.New(r.missingHelp())
@@ -42,7 +49,11 @@ func (r *Runner) Look(ctx context.Context, dir, prompt string) (string, error) {
 	if err := os.WriteFile(cfg, []byte(`{"mcpServers":{}}`), 0o600); err != nil {
 		return "", err
 	}
-	cmd := exec.CommandContext(ctx, bin, LookArgs(cfg)...)
+	args := LookArgs(cfg)
+	if ch.Model != "" {
+		args = append(args, "--model", ch.Model)
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(prompt)
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
@@ -73,6 +84,8 @@ func (r *Runner) Look(ctx context.Context, dir, prompt string) (string, error) {
 		}
 	}
 	switch {
+	case res.Type == "result" && res.IsError && isLimit(res.Result):
+		return "", &LimitError{Choice: ch, Resets: resetFrom(res.Result, time.Now()), Said: res.Result}
 	case res.Type == "result" && res.IsError && signedOut(res.Result):
 		return "", errors.New(r.signInHelp())
 	case res.Type == "result" && (res.IsError || (res.Subtype != "" && res.Subtype != "success")):

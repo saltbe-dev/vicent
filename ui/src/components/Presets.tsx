@@ -6,6 +6,7 @@ import { Markdown } from "./Markdown";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, ImagePlus, Loader2, Search, Sparkles, Square, Upload, Wand2, X } from "lucide-react";
 import { listen } from "../lib/api";
+import { ModelPicker } from "./ModelPicker";
 import {
   ACCEPT,
   accepted,
@@ -525,13 +526,14 @@ function Suggest(p: { photos: Photo[]; onPhotos: () => void; onError: (m: string
           }}
         >
           <input className="input" placeholder="What you want (optional): warmer, more dramatic…" value={note} onChange={(e) => setNote(e.target.value)} />
+          <ModelPicker up={false} />
           <button className="btn btn-primary" disabled={busy || !photo || previewable.length === 0}>
             {busy ? <Loader2 className="animate-spin" /> : <Wand2 />} Suggest
           </button>
         </form>
       </div>
       {previewable.length === 0 && <p className="text-[13px] text-[var(--t2)]">Import some Lightroom presets or LUTs first.</p>}
-      {busy && !res && photo && <p className="text-[13px] text-[var(--t2)]">Your Claude Code is looking at the photo and your presets…</p>}
+      {busy && !res && photo && <p className="text-[13px] text-[var(--t2)]">The AI is looking at the photo and your presets…</p>}
       {res && (
         <div className="space-y-4">
           {res.photo && <p className="text-[13px] text-[var(--t2)]">{res.photo}</p>}

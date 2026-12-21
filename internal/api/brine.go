@@ -58,6 +58,7 @@ func (s *Server) bridge() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]int{"api": BridgeAPI})
 	})
 	mux.HandleFunc("POST "+BridgePath+"/projects", s.bridgeOpen)
+	mux.HandleFunc("PUT "+BridgePath+"/clis", s.bridgeCLIs)
 	mux.HandleFunc("GET "+BridgePath+"/projects/{id}", s.bridgeStatus)
 	mux.HandleFunc("GET "+BridgePath+"/projects/{id}/bundle", s.bridgeBundle)
 	mux.HandleFunc("POST "+BridgePath+"/projects/{id}/returned", s.bridgeReturned)

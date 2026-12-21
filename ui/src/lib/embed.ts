@@ -27,7 +27,7 @@ export function safePath(p: unknown): string | null {
   return /^\/(presets|photos|videos|folders|p\/[0-9a-f]{12})?\/?$/.test(p) ? p : null;
 }
 
-export type ToBrine = { vicent: "ready" } | { vicent: "route"; path: string } | { vicentSend: { project: string } };
+export type ToBrine = { vicent: "ready" } | { vicent: "route"; path: string } | { vicentSend: { project: string } } | { vicentConnect: { cli: string } };
 
 /** Says something to Brine's page, and to no other. */
 export function tellBrine(m: ToBrine, win: Pick<Window, "parent"> = window) {

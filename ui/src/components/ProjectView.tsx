@@ -14,6 +14,7 @@ import { PickPanel, type QuickOp } from "./PickPanel";
 import { AddFrame } from "./AddFrame";
 import { Library } from "./Library";
 import { Export } from "./Export";
+import { ModelPicker } from "./ModelPicker";
 import { Modal } from "./Modal";
 
 /** What is picked in a frame, and where it is in that frame's page. */
@@ -628,6 +629,7 @@ export function ProjectView({ id }: { id: string }) {
               more={more}
               focusSignal={focusSignal}
               onSend={sendPick}
+              picker={<ModelPicker project={id} />}
               onCancel={dropPick}
               onGo={go1}
               onPeek={(up) => tell(pick.frame, { cmd: "peek", up })}
@@ -672,6 +674,9 @@ export function ProjectView({ id }: { id: string }) {
               }
               onSend={(text) => api.ask(id, { text }).then(() => undefined, fail)}
               onStop={() => api.cancel(id).catch(fail)}
+              picker={<ModelPicker project={id} />}
+              project={id}
+              onContinue={(c) => api.continueWith(id, c).then(() => undefined, fail)}
             />
           ) : tab === "history" ? (
             <History entries={history} busy={!!run} onUndo={undo} />

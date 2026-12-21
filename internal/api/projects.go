@@ -51,8 +51,10 @@ type live struct {
 	// needed is, per frame, the trouble it had before samples stood in.
 	needed map[string]string
 	chat   []agent.Message
-	cfgMod time.Time
-	tokMod time.Time
+	// limited is the request a plan's limit stopped (models.go).
+	limited *limited
+	cfgMod  time.Time
+	tokMod  time.Time
 }
 
 const maxChat = 300

@@ -37,6 +37,8 @@ type Server struct {
 	Store  *state.Store
 	Hub    *events.Hub
 	Runner *agent.Runner
+	// CLIs are the AI CLIs Vicent can start (set on first use).
+	CLIs *agent.CLIs
 	// Data is Vicent's own folder (state, trash); "" in some tests.
 	Data string
 	// Shooter renders frames to images (nil: no browser).
@@ -72,7 +74,13 @@ type Server struct {
 
 // New makes a server.
 func New(st *state.Store, hub *events.Hub, runner *agent.Runner, key []byte, log *slog.Logger) *Server {
-	return &Server{Store: st, Hub: hub, Runner: runner, Key: key, Log: log, live: map[string]*live{}}
+	clis := &agent.CLIs{Bin: func(id string) string {
+		if runner == nil {
+			return ""
+		}
+		return runner.BinOf(id)
+	}}
+	return &Server{Store: st, Hub: hub, Runner: runner, CLIs: clis, Key: key, Log: log, live: map[string]*live{}}
 }
 
 // UIOrigin is the web UI's origin.
@@ -118,6 +126,9 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/projects/{id}/tokens", s.setToken)
 	mux.HandleFunc("GET /api/projects/{id}/components", s.listComponents)
 	mux.HandleFunc("POST /api/projects/{id}/ask", s.ask)
+	mux.HandleFunc("POST /api/projects/{id}/continue", s.continueWith)
+	mux.HandleFunc("GET /api/models", s.getModels)
+	mux.HandleFunc("PUT /api/models", s.setModel)
 	mux.HandleFunc("POST /api/projects/{id}/quick", s.quickEdit)
 	mux.HandleFunc("POST /api/projects/{id}/figma", s.importFigma)
 	mux.HandleFunc("POST /api/projects/{id}/cancel", s.cancel)

@@ -155,10 +155,48 @@ browser never reaches it; Brine's proxy answers 404 to one too). Errors are JSON
 | `GET .../frames/{fid}/shot` | `image/png` of the frame, now |
 | `GET .../tunnel` | WebSocket: the session's ports (below) |
 | `POST .../env {vars}`, `DELETE .../env` | the app's settings, lent and taken back (below) |
+| `PUT /api/brine/clis {clis}` | the AI CLIs (below), at start and on every change |
+
+A run's `state` is `running`, `done`, `cancelled`, `error`, or `limit`: the model reached the
+limit of its plan, `reply` says so, and the person chooses in the chat what goes on.
 
 `postMessage`, besides the table above: Vicent's page → Brine `{vicentSend:{project:"<id>"}}`
 when the person presses "Send to Brine"; Brine → Vicent's page `{vicentReturned:{project:"<id>"}}`
-after they accepted. Both are checked for origin and window, like the others.
+after they accepted. Both are checked for origin and window, like the others. Vicent's page →
+Brine `{vicentConnect:{cli:"codex"}}` when the person presses "Connect in Brine" next to an
+AI that is not connected: Brine shows where to connect it.
+
+### Which AI works
+
+Vicent starts the person's own official CLIs: Claude Code (`claude`), Codex (`codex`), Gemini
+CLI (`gemini`) and Antigravity (`agy`). Brine says which are connected:
+
+```
+PUT /api/brine/clis
+{"clis":[{"id":"claude","name":"Claude Code","connected":true,"limited":false,
+  "resets_at":"2026-12-21T19:20:00Z","models":[{"id":"opus","name":"Opus"},
+  {"id":"haiku","name":"Haiku","cheap":true}]}, …]}
+```
+
+- `id` is one of the four above; others are ignored. A CLI Brine does not name is not
+  connected. `models` may be left out: Vicent then offers what it knows of that CLI. `id` ""
+  is the CLI's own default model.
+- `cheap` (added to the proposal) marks the model the small runs use: a repair of a screen
+  and a look at pictures. Without one, they use the chosen model.
+- The person's choice is kept per project; the last one is where new projects, photos and
+  videos start. Claude Code with Opus before any choice.
+- Their sign-ins reach the CLIs the way Claude's does: in Vicent's environment and home, set
+  by Brine. Never through the page, a log or a project's file, and never to a project's dev
+  server: Vicent takes every AI CLI's variable (`ANTHROPIC_*`, `OPENAI_*`, `CODEX_*`,
+  `GEMINI_*`, `GOOGLE_API_KEY`, `AGY_*`, …) out of the dev server's environment.
+- Every CLI gets the same Vicent MCP server and the same limits. Claude Code keeps its own
+  file tools with the limits on its command line. The others have their own file, shell and
+  web tools off and use Vicent's file tools (`read_project_file`, `list_project_files`,
+  `search_project`, `write_project_file`, `edit_project_file`): the project's folder only,
+  never `.env*` or `.git`, never through a link that leads out.
+- When a model reaches its plan's limit, the chat says when it comes back and offers
+  "Continue with" each other connected one; the one chosen gets the conversation (a short
+  transcript and the state of the project) and finishes the same request. Never by itself.
 
 ### The copy
 
@@ -299,6 +337,12 @@ of everything linked into it.
   so adding or moving a frame cannot be undone from History (the code can).
 
 ## What is not solved
+- **Codex in Brine's image.** `/etc/codex/config.toml` sets `sandbox_mode="danger-full-access"`
+  and adds a browser MCP server, and a `-c` given for a run does not take those out. Vicent
+  turns Codex's shell off for its runs, so the sandbox is not what holds; the browser server
+  stays visible to Codex.
+- **Sign-ins on disk.** A project's dev server runs as the same user as the CLIs, so it could
+  read their files of sign-in (`~/.claude`, `~/.codex`, `~/.gemini`) like Claude's today.
 - **One session's ports at a time.** One project has the frames' port, so one tunnel is
   open: asking a session's project for a shot or a request takes the port from another.
 - **The agent and the settings.** The agent cannot read the settings, but code it writes runs

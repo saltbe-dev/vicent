@@ -41,6 +41,26 @@ func main() {
 	}
 	b, _ := io.ReadAll(os.Stdin)
 	prompt := string(b)
+	// A plan's limit, as Claude Code says it: an event with when it comes
+	// back, then an error result.
+	if strings.Contains(prompt, "HIT THE LIMIT") {
+		emit(map[string]any{"type": "system", "subtype": "init", "session_id": "fake-limit"})
+		emit(map[string]any{"type": "rate_limit_event", "rate_limit_info": map[string]any{"status": "rejected", "resetsAt": time.Now().Add(3 * time.Hour).Unix()}})
+		emit(map[string]any{"type": "result", "subtype": "success", "is_error": true, "result": "Claude AI usage limit reached", "session_id": "fake-limit"})
+		return
+	}
+	// Says which model it was asked for.
+	if strings.Contains(prompt, "WHICH MODEL") {
+		model := ""
+		for i, a := range os.Args {
+			if a == "--model" && i+1 < len(os.Args) {
+				model = os.Args[i+1]
+			}
+		}
+		emit(map[string]any{"type": "system", "subtype": "init", "session_id": "fake-model"})
+		emit(map[string]any{"type": "result", "subtype": "success", "result": "model=" + model + " resumed=" + fmt.Sprint(resume != ""), "session_id": "fake-model"})
+		return
+	}
 	if strings.Contains(strings.Join(os.Args, " "), "--output-format json") {
 		look(prompt)
 		return

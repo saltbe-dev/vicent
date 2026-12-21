@@ -524,7 +524,7 @@ func (s *Server) describeOnce(ctx context.Context, im *Images, batch []presets.P
 			return nil, err
 		}
 	}
-	text, err := s.Runner.Look(ctx, dir, presets.DescribePrompt(batch))
+	text, err := s.Runner.Look(ctx, s.cheap(s.choiceOf("")), dir, presets.DescribePrompt(batch))
 	if err != nil {
 		return nil, err
 	}
@@ -616,7 +616,7 @@ func (s *Server) suggest(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
-	text, err := s.Runner.Look(ctx, dir, presets.SuggestPrompt(catalog, in.Note))
+	text, err := s.Runner.Look(ctx, s.choiceOf(""), dir, presets.SuggestPrompt(catalog, in.Note))
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return

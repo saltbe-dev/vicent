@@ -27,8 +27,12 @@ type Message struct {
 	Text string `json:"text"`
 	// Detail is the technical side of a tool call (the tool and the file),
 	// shown only when asked for.
-	Detail string    `json:"detail,omitempty"`
-	At     time.Time `json:"at"`
+	Detail string `json:"detail,omitempty"`
+	// Model is who wrote a reply ("Claude Code · Opus").
+	Model string `json:"model,omitempty"`
+	// Resets is, for a "limit" message, when the model comes back.
+	Resets *time.Time `json:"resets,omitempty"`
+	At     time.Time  `json:"at"`
 }
 
 // Result is how a run ended.
@@ -39,12 +43,19 @@ type Result struct {
 	// Shown is true when Text was already emitted as the run's last text
 	// message: Claude Code repeats its final answer in the result.
 	Shown bool
+	// Choice is the CLI and model that ran.
+	Choice Choice
 }
 
 // Runner starts runs.
 type Runner struct {
-	// Bin is the CLI ("claude", or VICENT_CLAUDE_BIN).
+	// Bin is Claude Code ("claude", or VICENT_CLAUDE_BIN).
 	Bin string
+	// Bins are the other CLIs, by ID ("codex", "gemini", "agy" when unset).
+	Bins map[string]string
+	// Extra are more arguments for a CLI, by ID (tests point one at a fake
+	// model server with them).
+	Extra map[string][]string
 	// Self is this program, started by the CLI as the Vicent MCP server.
 	Self string
 	// RunsDir holds each run's MCP configuration.
@@ -56,6 +67,9 @@ type Runner struct {
 
 // Request is one run.
 type Request struct {
+	// CLI and Model run it ("" is Claude Code and its default model).
+	CLI       string
+	Model     string
 	ProjectID string
 	Dir       string
 	Prompt    string
@@ -75,6 +89,10 @@ type Request struct {
 	// (RepairPrompt): it reads the project and answers; it has no tool that
 	// changes anything, and no conversation to resume.
 	Repair bool
+	// Look makes this a question about the pictures in Dir (a folder
+	// Vicent made for it): the CLI's own tools that read are all it has,
+	// and only there; no Vicent tools, no conversation.
+	Look bool
 	// Screen names the screen a file of the project is the page of ("" when
 	// it is none), so the chat can say "Edited the Cart screen".
 	Screen func(rel string) string
@@ -155,14 +173,67 @@ func (r *Runner) Args(req Request, mcpConfig string) []string {
 	return args
 }
 
-// Run runs one request to its end, calling emit for every message.
-func (r *Runner) Run(ctx context.Context, req Request, emit func(Message)) (Result, error) {
-	var res Result
-	mcpArgs := []string{"mcp", "stdio", "--project", req.ProjectID}
-	if req.Video != "" {
-		mcpArgs = []string{"mcp", "stdio", "--video", req.Video}
+// BinOf is the program of a CLI ("" when it is not installed).
+func (r *Runner) BinOf(id string) string {
+	name := r.Bin
+	if id != Claude && id != "" {
+		name = id
+		if b := r.Bins[id]; b != "" {
+			name = b
+		}
 	}
-	cfg, err := r.writeMCPConfig(mcpArgs)
+	bin, err := exec.LookPath(name)
+	if err != nil {
+		return ""
+	}
+	return bin
+}
+
+// mcpArgs are the Vicent MCP server's arguments for req. files gives it
+// the project's file tools (for a CLI whose own are off).
+func mcpArgs(req Request, files bool) []string {
+	if req.Video != "" {
+		return []string{"mcp", "stdio", "--video", req.Video}
+	}
+	args := []string{"mcp", "stdio", "--project", req.ProjectID}
+	if files {
+		args = append(args, "--files", req.Dir)
+		if req.Repair {
+			args = append(args, "--read-only")
+		}
+	}
+	return args
+}
+
+// Run runs one request to its end with the request's CLI, calling emit for
+// every message. A plan's limit is a *LimitError.
+func (r *Runner) Run(ctx context.Context, req Request, emit func(Message)) (Result, error) {
+	ch := Choice{CLI: req.CLI, Model: req.Model}
+	if ch.CLI == "" {
+		ch.CLI = Claude
+	}
+	var res Result
+	var err error
+	switch ch.CLI {
+	case Codex:
+		res, err = r.runCodex(ctx, req, emit)
+	case Gemini:
+		res, err = r.runGemini(ctx, req, emit)
+	case Antigravity:
+		res, err = r.runAgy(ctx, req, emit)
+	default:
+		res, err = r.runClaude(ctx, req, emit)
+	}
+	res.Choice = ch
+	if le, ok := err.(*LimitError); ok {
+		le.Choice = ch
+	}
+	return res, err
+}
+
+func (r *Runner) runClaude(ctx context.Context, req Request, emit func(Message)) (Result, error) {
+	var res Result
+	cfg, err := r.writeMCPConfig(mcpArgs(req, false))
 	if err != nil {
 		return res, err
 	}
@@ -171,7 +242,11 @@ func (r *Runner) Run(ctx context.Context, req Request, emit func(Message)) (Resu
 	if err != nil {
 		return res, errors.New(r.missingHelp())
 	}
-	cmd := exec.CommandContext(ctx, bin, r.Args(req, cfg)...)
+	args := r.Args(req, cfg)
+	if req.Model != "" {
+		args = append(args, "--model", req.Model)
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = req.Dir
 	cmd.Stdin = strings.NewReader(req.Prompt)
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
@@ -191,6 +266,8 @@ func (r *Runner) Run(ctx context.Context, req Request, emit func(Message)) (Resu
 	switch {
 	case ctx.Err() != nil:
 		return res, ctx.Err()
+	case got.IsError && (got.Limited || isLimit(got.Result.Text)):
+		return res, &LimitError{Resets: firstTime(got.Resets, resetFrom(got.Result.Text, time.Now())), Said: got.Result.Text}
 	case got.IsError:
 		if signedOut(got.Result.Text) {
 			return res, errors.New(r.signInHelp())
@@ -203,6 +280,9 @@ func (r *Runner) Run(ctx context.Context, req Request, emit func(Message)) (Resu
 		}
 		if signedOut(msg) {
 			return res, errors.New(r.signInHelp())
+		}
+		if isLimit(msg) {
+			return res, &LimitError{Resets: firstTime(got.Resets, resetFrom(msg, time.Now())), Said: msg}
 		}
 		return res, fmt.Errorf("Claude Code failed: %s", lastLines(msg, 5))
 	case parseErr != nil:
@@ -237,6 +317,10 @@ type Parsed struct {
 	Result  Result
 	IsError bool
 	Ended   bool
+	// Limited: Claude Code said the plan's limit was reached, and Resets
+	// when it comes back.
+	Limited bool
+	Resets  time.Time
 }
 
 // Parse reads Claude Code's stream-json output.
@@ -263,7 +347,12 @@ func ParseNamed(r io.Reader, dir string, screen func(rel string) string, emit fu
 			Result    string  `json:"result"`
 			IsError   bool    `json:"is_error"`
 			Cost      float64 `json:"total_cost_usd"`
-			Message   struct {
+			Error     string  `json:"error"`
+			Limit     struct {
+				Status   string `json:"status"`
+				ResetsAt int64  `json:"resetsAt"`
+			} `json:"rate_limit_info"`
+			Message struct {
 				Content []struct {
 					Type  string          `json:"type"`
 					Text  string          `json:"text"`
@@ -278,7 +367,17 @@ func ParseNamed(r io.Reader, dir string, screen func(rel string) string, emit fu
 		if ev.SessionID != "" {
 			p.Result.Session = ev.SessionID
 		}
+		if ev.Error != "" && isLimit(ev.Error) {
+			p.Limited = true
+		}
 		switch ev.Type {
+		case "rate_limit_event":
+			if ev.Limit.ResetsAt > 0 {
+				p.Resets = time.Unix(ev.Limit.ResetsAt, 0).UTC()
+			}
+			if ev.Limit.Status == "rejected" {
+				p.Limited = true
+			}
 		case "assistant":
 			for _, c := range ev.Message.Content {
 				switch c.Type {
@@ -316,6 +415,15 @@ func (l *limited) Write(p []byte) (int, error) {
 		l.n -= k
 	}
 	return len(p), nil
+}
+
+func firstTime(a ...time.Time) time.Time {
+	for _, t := range a {
+		if !t.IsZero() {
+			return t
+		}
+	}
+	return time.Time{}
 }
 
 func firstNonEmpty(a ...string) string {

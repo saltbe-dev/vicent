@@ -1,0 +1,276 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The AI CLIs Vicent can work with, each the person's own official one,
+// signed in by itself: Claude Code, Codex, Gemini CLI and Antigravity.
+// Inside Brine, Brine says which are connected and what models they have
+// (PUT /api/brine/clis); alone, Vicent looks for them on the computer.
+
+// IDs of the CLIs.
+const (
+	Claude      = "claude"
+	Codex       = "codex"
+	Gemini      = "gemini"
+	Antigravity = "agy"
+)
+
+// Order is how they are listed.
+var Order = []string{Claude, Codex, Gemini, Antigravity}
+
+// Model is one model of a CLI. ID "" is the CLI's own default.
+type Model struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Cheap marks the model the small runs use (a repair, a look).
+	Cheap bool `json:"cheap,omitempty"`
+}
+
+// CLI is one CLI and what is known of it now.
+type CLI struct {
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	Connected bool       `json:"connected"`
+	Limited   bool       `json:"limited,omitempty"`
+	ResetsAt  *time.Time `json:"resets_at,omitempty"`
+	Models    []Model    `json:"models"`
+}
+
+// Choice is a CLI and one of its models.
+type Choice struct {
+	CLI   string `json:"cli"`
+	Model string `json:"model"`
+}
+
+// Default is the choice before the person makes one: Claude Code with
+// Opus (never Fable unless they pick it).
+var Default = Choice{CLI: Claude, Model: "opus"}
+
+// Names of the CLIs, as people know them.
+var Names = map[string]string{Claude: "Claude Code", Codex: "Codex", Gemini: "Gemini CLI", Antigravity: "Antigravity"}
+
+// known are the models offered when the CLI does not say: what each CLI
+// takes for --model. Brine's list, when it sends one, comes first.
+var known = map[string][]Model{
+	Claude:      {{ID: "opus", Name: "Opus"}, {ID: "sonnet", Name: "Sonnet"}, {ID: "haiku", Name: "Haiku", Cheap: true}, {ID: "claude-fable-5-2", Name: "Fable"}},
+	Codex:       {{ID: "", Name: "Codex's default"}},
+	Gemini:      {{ID: "gemini-3.1-pro-preview", Name: "Gemini 3.1 Pro"}, {ID: "gemini-3-flash-preview", Name: "Gemini 3 Flash", Cheap: true}, {ID: "gemini-2.5-pro", Name: "Gemini 2.5 Pro"}},
+	Antigravity: {{ID: "", Name: "Antigravity's default"}},
+}
+
+// ModelName is how a model is shown: "Claude Code · Opus".
+func ModelName(c Choice, list []CLI) string {
+	for _, cli := range list {
+		if cli.ID != c.CLI {
+			continue
+		}
+		for _, m := range cli.Models {
+			if m.ID == c.Model {
+				return cli.Name + " · " + m.Name
+			}
+		}
+		if c.Model != "" {
+			return cli.Name + " · " + c.Model
+		}
+		return cli.Name
+	}
+	if c.Model != "" {
+		return Names[c.CLI] + " · " + c.Model
+	}
+	return Names[c.CLI]
+}
+
+// Cheap is the model of the same CLI the small runs use: the one marked
+// cheap, else the chosen one.
+func Cheap(c Choice, list []CLI) Choice {
+	for _, cli := range list {
+		if cli.ID == c.CLI {
+			for _, m := range cli.Models {
+				if m.Cheap {
+					return Choice{CLI: c.CLI, Model: m.ID}
+				}
+			}
+		}
+	}
+	return c
+}
+
+// CLIs keeps what is known of the CLIs.
+type CLIs struct {
+	mu    sync.Mutex
+	brine []CLI // what Brine said, nil when it said nothing
+	found []CLI // what was found on the computer
+	at    time.Time
+	// Bin finds a CLI's program ("" when it is not installed).
+	Bin func(id string) string
+	// Embedded: Brine is the one that knows.
+	Embedded bool
+	// limits are the limits Vicent saw itself, by CLI, until they end.
+	limits map[string]time.Time
+}
+
+// SetEmbedded says whether Vicent runs inside Brine.
+func (c *CLIs) SetEmbedded(on bool) {
+	c.mu.Lock()
+	c.Embedded = on
+	c.mu.Unlock()
+}
+
+// Limited notes that a CLI reached its plan's limit, until resets (for
+// half an hour when it did not say).
+func (c *CLIs) Limited(id string, resets time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.limits == nil {
+		c.limits = map[string]time.Time{}
+	}
+	if resets.IsZero() {
+		resets = time.Now().Add(30 * time.Minute)
+	}
+	c.limits[id] = resets
+}
+
+// SetBrine keeps what Brine says.
+func (c *CLIs) SetBrine(list []CLI) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []CLI
+	for _, cli := range list {
+		if Names[cli.ID] == "" {
+			continue // a CLI Vicent cannot start
+		}
+		if cli.Name == "" {
+			cli.Name = Names[cli.ID]
+		}
+		if len(cli.Models) == 0 {
+			cli.Models = known[cli.ID]
+		}
+		out = append(out, cli)
+	}
+	c.brine = out
+}
+
+// List is every CLI Vicent knows, in Order, each connected or not.
+func (c *CLIs) List() []CLI {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	src := c.brine
+	if src == nil && !c.Embedded {
+		if c.found == nil || time.Since(c.at) > time.Minute {
+			c.found, c.at = c.look(), time.Now()
+		}
+		src = c.found
+	}
+	out := make([]CLI, 0, len(Order))
+	for _, id := range Order {
+		cli := CLI{ID: id, Name: Names[id], Models: known[id]}
+		for _, s := range src {
+			if s.ID == id {
+				cli = s
+			}
+		}
+		if until, ok := c.limits[id]; ok && time.Now().Before(until) {
+			cli.Limited, cli.ResetsAt = true, &until
+		}
+		if cli.ResetsAt != nil && time.Now().After(*cli.ResetsAt) {
+			cli.Limited, cli.ResetsAt = false, nil
+		}
+		out = append(out, cli)
+	}
+	// Claude Code is always there to choose: it is what Vicent began with,
+	// and what it says when it is missing tells the person what to do.
+	return out
+}
+
+// Get is one CLI.
+func (c *CLIs) Get(id string) (CLI, bool) {
+	for _, cli := range c.List() {
+		if cli.ID == id {
+			return cli, true
+		}
+	}
+	return CLI{}, false
+}
+
+// Valid says whether a choice names a CLI Vicent knows and one of its
+// models.
+func (c *CLIs) Valid(ch Choice) bool {
+	cli, ok := c.Get(ch.CLI)
+	if !ok {
+		return false
+	}
+	for _, m := range cli.Models {
+		if m.ID == ch.Model {
+			return true
+		}
+	}
+	return false
+}
+
+// look finds the CLIs installed here, and whether they are signed in, as
+// far as can be told without reading a secret.
+func (c *CLIs) look() []CLI {
+	var out []CLI
+	for _, id := range Order {
+		bin := ""
+		if c.Bin != nil {
+			bin = c.Bin(id)
+		}
+		if bin == "" {
+			continue
+		}
+		cli := CLI{ID: id, Name: Names[id], Connected: true, Models: known[id]}
+		switch id {
+		case Codex:
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			cli.Connected = exec.CommandContext(ctx, bin, "login", "status").Run() == nil
+			if ms := codexModels(ctx, bin); len(ms) > 0 {
+				cli.Models = ms
+			}
+			cancel()
+		case Gemini:
+			home, _ := os.UserHomeDir()
+			_, err := os.Stat(filepath.Join(home, ".gemini", "oauth_creds.json"))
+			cli.Connected = err == nil || os.Getenv("GEMINI_API_KEY") != "" || os.Getenv("GOOGLE_API_KEY") != ""
+		}
+		out = append(out, cli)
+	}
+	return out
+}
+
+// codexModels is Codex's own list of models (`codex debug models`).
+func codexModels(ctx context.Context, bin string) []Model {
+	b, err := exec.CommandContext(ctx, bin, "debug", "models").Output()
+	if err != nil {
+		return nil
+	}
+	var cat struct {
+		Models []struct {
+			Slug       string `json:"slug"`
+			Name       string `json:"display_name"`
+			Visibility string `json:"visibility"`
+			Priority   int    `json:"priority"`
+		} `json:"models"`
+	}
+	if json.Unmarshal(b, &cat) != nil {
+		return nil
+	}
+	sort.SliceStable(cat.Models, func(i, j int) bool { return cat.Models[i].Priority < cat.Models[j].Priority })
+	out := []Model{{ID: "", Name: "Codex's default"}}
+	for _, m := range cat.Models {
+		if m.Visibility == "list" && m.Slug != "" && len(out) < 9 {
+			out = append(out, Model{ID: m.Slug, Name: strings.TrimSpace(m.Name)})
+		}
+	}
+	return out
+}

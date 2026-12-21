@@ -30,6 +30,8 @@ interface Props {
   /** Changes when the request field should take the focus. */
   focusSignal: number;
   onSend: (note: string) => Promise<void>;
+  /** The AI model picker, next to Send. */
+  picker?: React.ReactNode;
   onCancel: () => void;
   onGo: (to: PickStep | number) => void;
   onPeek: (up: number | null) => void;
@@ -259,6 +261,7 @@ export function PickPanel(p: Props) {
             } else keys(e, note !== "");
           }}
         />
+        {p.picker && <div className="max-w-[38%] min-w-0 shrink">{p.picker}</div>}
         <button className="btn btn-primary shrink-0" disabled={!ready} title="Send (Enter)">
           {sending ? "Sending…" : move ? "Move it" : "Send"} <ArrowUp />
         </button>

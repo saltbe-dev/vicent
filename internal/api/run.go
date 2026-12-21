@@ -276,9 +276,41 @@ func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run,
 	}
 	unlock()
 	cur, _ := s.Store.Project(p.ID)
-	res, err := s.Runner.Run(ctx, agent.Request{ProjectID: p.ID, Dir: p.Repo(), Prompt: prompt, Session: cur.Session, Figma: figma, Screen: screenNamer(p.Dir), Guest: guestOf(cur)}, emit)
+	ch := s.choiceOf(p.ID)
+	name := s.modelName(ch)
+	said := func(m agent.Message) {
+		if m.Kind == "text" || m.Kind == "done" {
+			m.Model = name
+		}
+		emit(m)
+	}
+	asked := prompt
+	session, of := cur.Session, cur.SessionCLI
+	if of == "" {
+		of = agent.Claude
+	}
+	if session != "" && of != ch.CLI {
+		// Another CLI's conversation: this one takes it over.
+		l.mu.Lock()
+		chat := append([]agent.Message{}, l.chat...)
+		l.mu.Unlock()
+		if len(chat) > 0 {
+			chat = chat[:len(chat)-1] // this request itself
+		}
+		prompt, session = handover(chat, cur)+prompt, ""
+	}
+	l.mu.Lock()
+	l.limited = nil
+	l.mu.Unlock()
+	res, err := s.Runner.Run(ctx, agent.Request{CLI: ch.CLI, Model: ch.Model, ProjectID: p.ID, Dir: p.Repo(), Prompt: prompt, Session: session, Figma: figma, Screen: screenNamer(p.Dir), Guest: guestOf(cur)}, said)
 	if res.Session != "" {
-		_ = s.Store.SetSession(p.ID, res.Session)
+		_ = s.Store.SetSession(p.ID, res.Session, ch.CLI)
+	}
+	var le *agent.LimitError
+	if errors.As(err, &le) {
+		l.mu.Lock()
+		l.limited = &limited{prompt: asked, title: rn.title, shown: rn.title, figma: figma}
+		l.mu.Unlock()
 	}
 	unlock = lockProject(p.ID)
 	defer unlock()
@@ -303,6 +335,11 @@ func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run,
 		end("cancelled", commit, nil)
 	case errors.Is(err, context.DeadlineExceeded):
 		end("error", commit, errors.New("the request took too long and was stopped"))
+	case le != nil:
+		m := s.limitMessage(le)
+		emit(m)
+		reply = m.Text
+		end("limit", commit, nil)
 	case err != nil:
 		end("error", commit, err)
 	case cerr != nil:
@@ -315,7 +352,7 @@ func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run,
 		if commit == "" {
 			text = strings.TrimSpace(text + "\n\n(No files changed.)")
 		}
-		emit(agent.Message{Kind: "done", Text: text, At: time.Now().UTC()})
+		said(agent.Message{Kind: "done", Text: text, At: time.Now().UTC()})
 		end("done", commit, nil)
 	}
 }

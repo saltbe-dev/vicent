@@ -368,7 +368,8 @@ func readPlan(text string) (plan, error) {
 
 func (s *Server) doRepair(ctx context.Context, p state.Project, l *live, r *repairRun, prompt string) {
 	defer r.cancel()
-	res, err := s.Runner.Run(ctx, agent.Request{ProjectID: p.ID, Dir: p.Repo(), Prompt: prompt, Repair: true}, func(agent.Message) {})
+	cheap := s.cheap(s.choiceOf(p.ID))
+	res, err := s.Runner.Run(ctx, agent.Request{CLI: cheap.CLI, Model: cheap.Model, ProjectID: p.ID, Dir: p.Repo(), Prompt: prompt, Repair: true}, func(agent.Message) {})
 	var pl plan
 	if err == nil {
 		pl, err = readPlan(res.Text)
