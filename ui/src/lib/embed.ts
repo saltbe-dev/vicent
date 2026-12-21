@@ -27,7 +27,7 @@ export function safePath(p: unknown): string | null {
   return /^\/(presets|photos|videos|folders|p\/[0-9a-f]{12})?\/?$/.test(p) ? p : null;
 }
 
-export type ToBrine = { vicent: "ready" } | { vicent: "route"; path: string } | { vicentSend: { project: string } } | { vicentConnect: { cli: string } } | { vicentPickRepo: { project: string } };
+export type ToBrine = { vicent: "ready" } | { vicent: "route"; path: string } | { vicentSend: { project: string } } | { vicentConnect: { cli: string } } | { vicentPickRepo: { project: string } } | { type: "vicentSettings"; project: string };
 
 /** Says something to Brine's page, and to no other. */
 export function tellBrine(m: ToBrine, win: Pick<Window, "parent"> = window) {
@@ -50,6 +50,14 @@ export function returnedFromBrine(e: Pick<MessageEvent, "origin" | "source" | "d
   if (typeof d !== "object" || d === null || typeof d.vicentReturned !== "object" || d.vicentReturned === null) return null;
   const id = d.vicentReturned.project;
   return typeof id === "string" && /^[0-9a-f]{12}$/.test(id) ? id : null;
+}
+
+/** The project whose review Brine closed without bringing anything ("Not now"), when the message is from it. */
+export function reviewClosedFromBrine(e: Pick<MessageEvent, "origin" | "source" | "data">, win: Pick<Window, "parent"> = window): string | null {
+  if (!env.embedded || !env.parent || e.origin !== env.parent || e.source !== win.parent || win.parent === win) return null;
+  const d = e.data as { type?: unknown; project?: unknown } | null;
+  if (typeof d !== "object" || d === null || d.type !== "brineReviewClosed") return null;
+  return typeof d.project === "string" && /^[0-9a-f]{12}$/.test(d.project) ? d.project : null;
 }
 
 /** What the watch in a frame's page said (preview/watch.js), when the message is from the frames' origin. */

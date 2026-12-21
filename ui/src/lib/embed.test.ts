@@ -4,7 +4,7 @@
 // to, and files sent with the browser.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { route } from "../App";
-import { fromBrine, readWatch, returnedFromBrine, safePath, setEmbed, tellBrine } from "./embed";
+import { fromBrine, readWatch, returnedFromBrine, reviewClosedFromBrine, safePath, setEmbed, tellBrine } from "./embed";
 import { Cancelled, answerError, refusal, send, sizeText } from "./upload";
 
 const BRINE = "https://brine.example:8443";
@@ -89,6 +89,18 @@ describe("a project from a session", () => {
     expect(returnedFromBrine({ origin: BRINE, source: {} as Window, data: msg }, f.win)).toBeNull();
     for (const data of [null, "vicentReturned", { vicentReturned: null }, { vicentReturned: {} }, { vicentReturned: { project: "../x" } }, { vicentReturned: { project: 7 } }, { vicentSend: { project: ID } }])
       expect(returnedFromBrine({ origin: BRINE, source: f.parent, data }, f.win)).toBeNull();
+  });
+
+  it("hears that Brine's review closed only from Brine's page", () => {
+    const f = framed();
+    const msg = { type: "brineReviewClosed", project: ID };
+    expect(reviewClosedFromBrine({ origin: BRINE, source: f.parent, data: msg }, f.win)).toBeNull(); // outside Brine
+    setEmbed({ embedded: true, parent: BRINE });
+    expect(reviewClosedFromBrine({ origin: BRINE, source: f.parent, data: msg }, f.win)).toBe(ID);
+    expect(reviewClosedFromBrine({ origin: "https://evil.example", source: f.parent, data: msg }, f.win)).toBeNull();
+    expect(reviewClosedFromBrine({ origin: BRINE, source: {} as Window, data: msg }, f.win)).toBeNull();
+    for (const data of [null, { type: "brineReviewClosed" }, { type: "brineReviewClosed", project: "../x" }, { type: "other", project: ID }])
+      expect(reviewClosedFromBrine({ origin: BRINE, source: f.parent, data }, f.win)).toBeNull();
   });
 
   it("reads what a frame's page says of itself only from the frames' origin", () => {

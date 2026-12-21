@@ -5,7 +5,7 @@ import { api, listen, type DevStatus, type Frame, type HistoryEntry, type Messag
 import { pickBody, pickCommand, pickStep, readPick, type Box, type PickCommand, type PickMessage, type PickRect, type PickStep } from "../lib/pick";
 import { lastUndoable } from "../lib/history";
 import { starters } from "../lib/starters";
-import { embed, readWatch, returnedFromBrine, tellBrine } from "../lib/embed";
+import { embed, readWatch, returnedFromBrine, reviewClosedFromBrine, tellBrine } from "../lib/embed";
 import { go } from "../App";
 import { Canvas } from "./Canvas";
 import { Chat } from "./Chat";
@@ -215,6 +215,11 @@ export function ProjectView({ id }: { id: string }) {
     const on = (e: MessageEvent) => {
       if (returnedFromBrine(e) === id) {
         setSent("returned");
+        refreshLink();
+        return;
+      }
+      if (reviewClosedFromBrine(e) === id) {
+        setSent((s) => (s === "returned" ? s : ""));
         refreshLink();
         return;
       }
@@ -580,7 +585,17 @@ export function ProjectView({ id }: { id: string }) {
       {link && link.missing.length > 0 && link.settings === 0 && !hideMissing && !sent && (
         <div className={`card mx-2 mb-2 flex items-start justify-between gap-3 px-4 py-2.5 text-[13px] ${inBrine ? "-order-1" : ""}`} role="note">
           <span>
-            The app's settings ({words(link.missing)}) did not come with the copy, so some screens may show sample data or a picture. To lend them, open the app from Brine again and allow it.
+            The app's settings ({words(link.missing)}) did not come with the copy, so some screens may show sample data or a picture.
+            {inBrine ? (
+              <>
+                {" "}
+                <button type="button" className="btn btn-small mt-1.5" onClick={() => tellBrine({ type: "vicentSettings", project: id })}>
+                  Use the app's settings
+                </button>
+              </>
+            ) : (
+              " To lend them, open the app from Brine again and allow it."
+            )}
           </span>
           <button type="button" className="btn btn-ghost btn-icon -my-1.5 -mr-2 shrink-0" onClick={() => setHideMissing(true)} aria-label="Dismiss">
             <X className="size-4" strokeWidth={1.6} />

@@ -166,6 +166,11 @@ when the person presses "Send to Brine"; Brine → Vicent's page `{vicentReturne
 after they accepted. Both are checked for origin and window, like the others. Vicent's page →
 Brine `{vicentConnect:{cli:"codex"}}` when the person presses "Connect in Brine" next to an
 AI that is not connected: Brine shows where to connect it.
+Brine → Vicent's page `{type:"brineReviewClosed", project:"<id>"}` when its review closed
+without bringing anything ("Not now"): the notice of the review goes (it goes too after any new
+edit). Vicent's page → Brine `{type:"vicentSettings", project:"<id>"}` when the person presses
+"Use the app's settings" on the notice that the app's settings did not come: Brine asks for
+them again, even after a "no".
 
 ### Which AI works
 
