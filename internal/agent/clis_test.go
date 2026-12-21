@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"github.com/saltbe-dev/vicent/internal/clienv"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -109,5 +110,25 @@ func TestCatalog(t *testing.T) {
 	}
 	if !c.Valid(Choice{CLI: Codex, Model: "gpt-x"}) || c.Valid(Choice{CLI: Codex, Model: "nope"}) || c.Valid(Choice{CLI: "other"}) {
 		t.Fatal("valid")
+	}
+}
+
+// Codex with an API key is signed in in Vicent's own folder, once, with the
+// key on stdin; its runs then have the folder and not the key.
+func TestCodexSignIn(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "log")
+	bin := filepath.Join(dir, "codex")
+	os.WriteFile(bin, []byte("#!/bin/sh\necho \"$1 home=$CODEX_HOME key=$OPENAI_API_KEY stdin=$(cat)\" >> "+log+"\n"), 0o755)
+	clienv.Keep(map[string]string{"OPENAI_API_KEY": "sk-codex-key", "CODEX_HOME": "/brine/mounted"})
+	r := &Runner{Bins: map[string]string{Codex: bin}, CodexHome: filepath.Join(dir, "home")}
+	env := strings.Join(r.CodexEnv(), " ")
+	r.CodexEnv() // the second time it is signed in already
+	b, _ := os.ReadFile(log)
+	if got := strings.TrimSpace(string(b)); got != "login home="+r.CodexHome+" key= stdin=sk-codex-key" {
+		t.Fatalf("login: %q", got)
+	}
+	if strings.Contains(env, "sk-codex-key") || strings.Contains(env, "/brine/mounted") || !strings.Contains(env, "CODEX_HOME="+r.CodexHome) {
+		t.Fatalf("env: %s", env)
 	}
 }
