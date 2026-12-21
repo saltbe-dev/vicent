@@ -262,6 +262,17 @@ export function exportLabel(x: VideoExport): string {
   return "Done";
 }
 
+/** From a measurement of this machine (never a guess): "notice" is set only when exporting it here is slow. */
+export interface Estimate {
+  measuring?: boolean;
+  seconds?: number;
+  words?: string;
+  heavy?: boolean;
+  notice?: string;
+  smaller?: { short: number; seconds: number; words: string }[];
+  disk?: string;
+}
+
 export const SIZES: { short: number; name: string }[] = [
   { short: 0, name: "Original size" },
   { short: 2160, name: "4K (2160p)" },
@@ -342,6 +353,8 @@ export const videoApi = {
   },
   exports: () => call<{ exports: VideoExport[] }>("GET", "/api/video/exports"),
   startExport: (id: string, out: string, short: number) => call<VideoExport>("POST", `${base(id)}/exports`, { out, short }),
+  /** How long exporting it at this size takes on this machine, and what to say about it. */
+  estimate: (id: string, short: number) => call<Estimate>("GET", `${base(id)}/estimate?short=${short}`),
   stopExport: (eid: string) => call<{ ok: boolean }>("DELETE", `/api/video/exports/${eid}`),
   undoExport: (eid: string) => call<{ removed: number }>("POST", `/api/video/exports/${eid}/undo`),
   chat: (id: string) => call<{ messages: Message[]; run?: RunInfo }>("GET", `${base(id)}/chat`),

@@ -60,6 +60,7 @@ import {
   type Status,
   type Video,
   type VideoExport,
+  type Estimate,
 } from "../lib/video";
 import { Chat } from "./Chat";
 import { api } from "../lib/api";
@@ -162,6 +163,16 @@ export function Videos() {
           onError={setError}
         />
       )}
+      {(() => {
+        // The ready video with the most to export (length × picture) says the most about what this machine can do with the person's own videos.
+        const work = (v: Video) => v.info.duration * v.info.width * v.info.height;
+        const longest = videos.filter((v) => v.state === "ready").sort((a, b) => work(b) - work(a))[0];
+        return longest ? (
+          <div className="mb-6">
+            <MachineNotice video={longest} short={0} page />
+          </div>
+        ) : null;
+      })()}
       {videos.length === 0 && !adding && sending.list.length === 0 ? (
         <div className="card grid place-items-center gap-2 p-10 text-center">
           <Film className="size-8 text-[var(--t3)]" strokeWidth={1.4} />
@@ -1228,6 +1239,66 @@ function TakeHome({ url, name }: { url: string; name: string }) {
   );
 }
 
+const HIDE_MACHINE = "vicent.machineNoticeHidden";
+
+/**
+ * What this machine can do with this video, measured: said only when
+ * exporting it here is slow, with the reason, and a smaller size to choose.
+ * A notice, never a block. On the Videos page the person can hide it.
+ */
+function MachineNotice(p: { video: Video; short: number; onSmaller?: (short: number) => void; page?: boolean }) {
+  const [est, setEst] = useState<Estimate | null>(null);
+  const [hidden, setHidden] = useState(() => !!p.page && localStorage.getItem(HIDE_MACHINE) === "1");
+  useEffect(() => {
+    if (hidden) return;
+    let stop = false;
+    let timer = 0;
+    const load = () =>
+      videoApi.estimate(p.video.id, p.short).then(
+        (e) => {
+          if (stop) return;
+          setEst(e);
+          if (e.measuring) timer = window.setTimeout(load, 4000);
+        },
+        () => {},
+      );
+    void load();
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
+  }, [p.video.id, p.short, hidden]);
+  if (hidden || !est || (!est.notice && !est.disk)) return null;
+  return (
+    <div className="card space-y-2 border-[var(--orange)]/40 px-4 py-3 text-[13px]" role="note">
+      {est.notice && <p>{est.notice}</p>}
+      {est.disk && <p className="text-[var(--orange)]">{est.disk}</p>}
+      {(p.onSmaller || p.page) && (
+        <div className="flex flex-wrap gap-2">
+          {p.onSmaller &&
+            est.smaller?.map((s) => (
+              <button key={s.short} type="button" className="btn" onClick={() => p.onSmaller!(s.short)}>
+                Export at {s.short}p instead ({s.words})
+              </button>
+            ))}
+          {p.page && (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => {
+                localStorage.setItem(HIDE_MACHINE, "1");
+                setHidden(true);
+              }}
+            >
+              Hide this
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ExportPanel(p: { video: Video; exports: VideoExport[]; onError: (m: string) => void }) {
   const [short, setShort] = useState(0);
   const [out, setOut] = useState(defaultExportDir(p.video.path));
@@ -1256,6 +1327,7 @@ function ExportPanel(p: { video: Video; exports: VideoExport[]; onError: (m: str
           <span className="mt-1 block text-[11.5px] text-[var(--t3)]">Inside an allowed folder. Made if it is not there.</span>
         </label>
       )}
+      <MachineNotice video={p.video} short={short} onSmaller={setShort} />
       <button type="button" className="btn btn-primary w-full justify-center" disabled={running || !out.trim()} onClick={() => videoApi.startExport(p.video.id, out, short).catch((e: Error) => p.onError(e.message))}>
         <Download /> Export
       </button>

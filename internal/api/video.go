@@ -107,6 +107,7 @@ func (s *Server) videoRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/video/videos/{id}", s.getVideo)
 	mux.HandleFunc("DELETE /api/video/videos/{id}", s.removeVideo)
 	mux.HandleFunc("PATCH /api/video/videos/{id}", s.renameVideo)
+	mux.HandleFunc("GET /api/video/videos/{id}/estimate", s.videoEstimate)
 	mux.HandleFunc("POST /api/video/videos/{id}/retry", s.retryVideo)
 	mux.HandleFunc("GET /api/video/videos/{id}/proxy", s.videoFile("proxy"))
 	mux.HandleFunc("GET /api/video/videos/{id}/strip", s.videoFile("strip"))
