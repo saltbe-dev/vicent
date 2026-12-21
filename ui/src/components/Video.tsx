@@ -68,7 +68,8 @@ import { embed } from "../lib/embed";
 import { sizeText } from "../lib/upload";
 import { SendingList, useDrop, useSending } from "./Sending";
 import { useMedia, useRoom } from "../lib/room";
-import { ModelPicker } from "./ModelPicker";
+import { ModelPicker, useModels } from "./ModelPicker";
+import { handedVideos } from "./Attach";
 import { HistoryList, PresetPicker, Range } from "./Photos";
 
 /** The videos: added from the allowed folders, prepared, opened to edit. */
@@ -90,6 +91,11 @@ export function Videos() {
     onSent: (v) => setVideos((vs) => (vs.some((x) => x.id === v.id) ? vs : [v, ...vs])),
   });
   const drop = useDrop((list) => void sending.add(list));
+  // A video dropped where the AI is asked about a design comes here to be sent.
+  useEffect(() => {
+    if (handedVideos.length) void sending.add(handedVideos.splice(0));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     if (inBrine) api.status().then((s) => s.maxVideo && setMaxVideo(s.maxVideo), () => {});
   }, [inBrine]);
@@ -353,6 +359,7 @@ export function VideoEditor({ video, onBack }: { video: Video; onBack: () => voi
   const [draft, setDraft] = useState<Edit | null>(null);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<Tab>("agent");
+  const { models } = useModels();
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [selection, setSelection] = useState<TimeRange | null>(null);
@@ -693,9 +700,10 @@ export function VideoEditor({ video, onBack }: { video: Video; onBack: () => voi
                     <p>Each change shows at once and is a step you can undo.</p>
                   </div>
                 }
-                onSend={async (text) => {
-                  await videoApi.ask(video.id, text).then((r) => setRun(r), fail);
+                onSend={async (text, files) => {
+                  await videoApi.ask(video.id, text, files).then((r) => setRun(r), fail);
                 }}
+                attach={{ scope: `video-${video.id}`, cli: models?.choice.cli, video: true }}
                 onStop={() => void videoApi.cancel(video.id)}
                 picker={<ModelPicker />}
                 onContinue={async (c) => {

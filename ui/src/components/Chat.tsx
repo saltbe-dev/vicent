@@ -3,15 +3,22 @@ import { ArrowUp, Check, ChevronRight, Square } from "lucide-react";
 import { Markdown } from "./Markdown";
 import type { Choice, Message, RunInfo } from "../lib/api";
 import { LimitCard } from "./ModelPicker";
+import { AttachButton, AttachTray, SentFiles, useAttach, useDropFiles, uses } from "./Attach";
+import type { Use } from "../lib/attach";
 
 /** The conversation with the agent about this project. */
-export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: string) => Promise<void>; onStop: () => void; intro?: ReactNode; placeholder?: string; starters?: string[]; onSelect?: () => void; /** Why the agent is working, when the person did not ask it in the chat. */ working?: string;
+export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: string, files?: { id: string; use?: Use }[]) => Promise<void>; onStop: () => void; intro?: ReactNode; placeholder?: string; starters?: string[]; onSelect?: () => void; /** Why the agent is working, when the person did not ask it in the chat. */ working?: string;
   /** The model picker, in the field's corner. */ picker?: ReactNode;
   /** The project, for the limit card's list of who can take over. */ project?: string;
   /** Another model takes the stopped request over. */ onContinue?: (c: Choice) => Promise<void>;
   /** The agent asked for the brand's repo: show where to give one. */ onLookRepo?: () => void;
   /** The agent made a brand sheet: open it to check. */ onBrand?: () => void;
+  /** Files may be attached: where they are kept, whether to ask what each is for (a project's), the CLI and a video's chat (what it reads). */
+  attach?: { scope: string; choose?: boolean; cli?: string; video?: boolean };
 }) {
+  const a = useAttach(p.attach?.scope);
+  const drop = useDropFiles(a);
+  const [asking, setAsking] = useState(false);
   const [text, setText] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -20,12 +27,22 @@ export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: str
   }, [p.messages.length, p.run]);
   const send = async () => {
     const t = text.trim();
-    if (!t || p.run) return;
+    if ((!t && !a.ready.length) || p.run || a.busy) return;
+    const files = uses(a, t, !!p.attach?.choose);
+    if (!files) {
+      setAsking(true);
+      return;
+    }
     setText("");
-    await p.onSend(t);
+    setAsking(false);
+    await p.onSend(t, files.length ? files : undefined);
+    a.clear();
   };
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 flex-1 flex-col" {...drop.props}>
+      {drop.over && (
+        <div className="pointer-events-none absolute inset-2 z-10 grid place-items-center rounded-2xl border-2 border-dashed border-[var(--orange)] bg-[var(--panel)]/90 text-[13px] font-medium">Drop to attach</div>
+      )}
       <div className="relative min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
         {p.messages.length === 0 && p.intro}
         {p.messages.length === 0 && !p.intro && (
@@ -77,7 +94,7 @@ export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: str
               </button>
             </div>
           ) : (
-            <Bubble key={i} m={m} />
+            <Bubble key={i} m={m} scope={p.attach?.scope} />
           ),
         )}
         {p.run && (
@@ -94,9 +111,16 @@ export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: str
           void send();
         }}
       >
+        <AttachTray a={a} choose={p.attach?.choose} cli={p.attach?.cli} video={p.attach?.video} asking={asking} />
+        {asking && (
+          <p role="alert" className="px-2 text-[12.5px] text-[var(--orange)]">
+            What is each file for? Choose above: a reference to follow, or a file to put in the design.
+          </p>
+        )}
         <textarea
           ref={field}
           rows={2}
+          onPaste={a.onPaste}
           aria-label="Message to the agent"
           className="field-text quiet w-full resize-none bg-transparent px-2 py-1 text-[13px] placeholder:text-[var(--t3)]"
           placeholder={p.run ? "Wait for the agent, or stop it" : (p.placeholder ?? "Ask for a change…")}
@@ -110,13 +134,16 @@ export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: str
           }}
         />
         <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">{p.picker}</div>
+          <div className="flex min-w-0 items-center gap-1">
+            <AttachButton a={a} disabled={!!p.run} />
+            {p.picker}
+          </div>
           {p.run ? (
             <button type="button" className="btn" onClick={p.onStop}>
               <Square /> Stop
             </button>
           ) : (
-            <button className="btn btn-primary btn-icon" disabled={!text.trim()} aria-label="Send">
+            <button className="btn btn-primary btn-icon" disabled={(!text.trim() && !a.ready.length) || a.busy} aria-label={a.busy ? "Send (waiting for the files)" : "Send"}>
               <ArrowUp />
             </button>
           )}
@@ -126,10 +153,15 @@ export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: str
   );
 }
 
-function Bubble({ m }: { m: Message }) {
+function Bubble({ m, scope }: { m: Message; scope?: string }) {
   switch (m.kind) {
     case "user":
-      return <p className="ml-8 rounded-2xl rounded-br-md bg-[var(--panel-3)] px-3.5 py-2.5 text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]">{m.text}</p>;
+      return (
+        <div className="ml-8 rounded-2xl rounded-br-md bg-[var(--panel-3)] px-3.5 py-2.5 text-[13px]">
+          {m.text && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{m.text}</p>}
+          {m.files && m.files.length > 0 && <SentFiles scope={scope} files={m.files} />}
+        </div>
+      );
     case "tool":
       return <Step m={m} />;
     case "error":

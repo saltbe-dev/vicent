@@ -113,6 +113,8 @@ export interface Message {
   model?: string;
   /** For a "limit": when the model comes back. */
   resets?: string;
+  /** What the person attached to a "user" message. */
+  files?: { id: string; name: string; kind: string; use?: string }[];
   at: string;
 }
 
@@ -246,7 +248,7 @@ export const api = {
   updateFrame: (id: string, fid: string, f: Partial<Omit<Frame, "id">> & { preset?: string }) =>
     call<{ frames: Frame[] }>("PATCH", `/api/projects/${id}/frames/${fid}`, f),
   removeFrame: (id: string, fid: string) => call<{ frames: Frame[] }>("DELETE", `/api/projects/${id}/frames/${fid}`),
-  ask: (id: string, body: { text: string; frame?: string; pick?: unknown }) =>
+  ask: (id: string, body: { text: string; frame?: string; pick?: unknown; files?: { id: string; use?: string }[] }) =>
     call<RunInfo>("POST", `/api/projects/${id}/ask`, body),
   quick: (id: string, body: { frame: string; pick: unknown; op: unknown }) =>
     call<{ how: "direct" | "agent"; title?: string }>("POST", `/api/projects/${id}/quick`, body),

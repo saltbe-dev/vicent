@@ -358,7 +358,7 @@ export const videoApi = {
   stopExport: (eid: string) => call<{ ok: boolean }>("DELETE", `/api/video/exports/${eid}`),
   undoExport: (eid: string) => call<{ removed: number }>("POST", `/api/video/exports/${eid}/undo`),
   chat: (id: string) => call<{ messages: Message[]; run?: RunInfo }>("GET", `${base(id)}/chat`),
-  ask: (id: string, text: string) => call<RunInfo>("POST", `${base(id)}/ask`, { text }),
+  ask: (id: string, text: string, files?: { id: string }[]) => call<RunInfo>("POST", `${base(id)}/ask`, { text, files }),
   cancel: (id: string) => call<{ ok: boolean }>("POST", `${base(id)}/cancel`),
 };
 

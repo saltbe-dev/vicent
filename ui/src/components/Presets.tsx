@@ -1,6 +1,7 @@
 import { sizeText } from "../lib/upload";
 import { ItemMenu } from "./CardMenu";
 import { SendingList, useSending } from "./Sending";
+import { AttachButton, AttachTray, useAttach, useDropFiles } from "./Attach";
 import { ask } from "../lib/ask";
 import { Markdown } from "./Markdown";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -441,6 +442,9 @@ function Suggest(p: { photos: Photo[]; onPhotos: () => void; onError: (m: string
   }, []);
   const [photo, setPhoto] = useState<string>(p.photos[0]?.id ?? "");
   const [note, setNote] = useState("");
+  // Pictures whose look to follow.
+  const att = useAttach("photos", true);
+  const drop = useDropFiles(att);
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<Suggestion | null>(null);
   const [all, setAll] = useState(false);
@@ -470,7 +474,7 @@ function Suggest(p: { photos: Photo[]; onPhotos: () => void; onError: (m: string
     setBusy(true);
     setRes(null);
     try {
-      setRes(await presetsApi.suggest(photo, note));
+      setRes(await presetsApi.suggest(photo, note, att.ready.length ? att.ready.map((x) => ({ id: x.id! })) : undefined));
     } catch (e) {
       p.onError((e as Error).message);
     } finally {
@@ -525,13 +529,20 @@ function Suggest(p: { photos: Photo[]; onPhotos: () => void; onError: (m: string
             if (photo) void ask();
           }}
         >
-          <input className="input" placeholder="What you want (optional): warmer, more dramatic…" value={note} onChange={(e) => setNote(e.target.value)} />
+          <input className="input" placeholder="What you want (optional): warmer, more dramatic, like a photo you attach…" value={note} onChange={(e) => setNote(e.target.value)} onPaste={att.onPaste} {...drop.props} />
+          <AttachButton a={att} disabled={busy} />
           <ModelPicker up={false} />
-          <button className="btn btn-primary" disabled={busy || !photo || previewable.length === 0}>
+          <button className="btn btn-primary" disabled={busy || att.busy || !photo || previewable.length === 0}>
             {busy ? <Loader2 className="animate-spin" /> : <Wand2 />} Suggest
           </button>
         </form>
       </div>
+      {att.list.length > 0 && (
+        <div className="max-w-xl">
+          <p className="label mb-1">Pictures whose look to follow</p>
+          <AttachTray a={att} />
+        </div>
+      )}
       {previewable.length === 0 && <p className="text-[13px] text-[var(--t2)]">Import some Lightroom presets or LUTs first.</p>}
       {busy && !res && photo && <p className="text-[13px] text-[var(--t2)]">The AI is looking at the photo and your presets…</p>}
       {res && (

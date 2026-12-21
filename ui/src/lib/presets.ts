@@ -128,5 +128,5 @@ export const presetsApi = {
   addPhoto: (file: File) => call<Photo>("POST", `/api/image/photos?name=${encodeURIComponent(file.name)}`, undefined, file),
   removePhoto: (id: string) => call<{ ok: boolean }>("DELETE", `/api/image/photos/${encodeURIComponent(id)}`),
   setSample: (photo: string) => call<{ sample: string }>("PUT", "/api/image/sample", { photo }),
-  suggest: (photo: string, note: string) => call<Suggestion>("POST", "/api/image/suggest", { photo, note }),
+  suggest: (photo: string, note: string, files?: { id: string }[]) => call<Suggestion>("POST", "/api/image/suggest", { photo, note, files }),
 };

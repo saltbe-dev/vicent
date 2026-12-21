@@ -4,6 +4,8 @@ import type { Token } from "../lib/api";
 import { describe, fileLine, foldPath, nameParts, pickStep, placePanel, SHEET, sourceOf, type Box, type PickStep } from "../lib/pick";
 import { shortName } from "../lib/tokens";
 import type { Pick } from "./ProjectView";
+import { AttachButton, AttachTray, useAttach, useDropFiles, uses } from "./Attach";
+import type { Use } from "../lib/attach";
 
 /** The request behind "Make a component". */
 export const MAKE_COMPONENT =
@@ -29,7 +31,9 @@ interface Props {
   more: boolean;
   /** Changes when the request field should take the focus. */
   focusSignal: number;
-  onSend: (note: string) => Promise<void>;
+  onSend: (note: string, files?: { id: string; use?: Use }[]) => Promise<void>;
+  /** Files may be attached (the project's id), and the CLI (what it reads). */
+  attach?: { scope: string; cli?: string };
   /** The AI model picker, next to Send. */
   picker?: React.ReactNode;
   onCancel: () => void;
@@ -51,6 +55,9 @@ const WIDTH = 420;
 export function PickPanel(p: Props) {
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
+  const att = useAttach(p.attach?.scope);
+  const drop = useDropFiles(att);
+  const [asking, setAsking] = useState(false);
   const [tool, setTool] = useState<"text" | "color" | "space" | null>(null);
   const [said, setSaid] = useState("");
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -88,12 +95,19 @@ export function PickPanel(p: Props) {
   }, []);
   const at = placePanel(p.target, p.area, size, p.frame);
 
-  const ready = !sending && !p.busy && (move || note.trim() !== "");
+  const ready = !sending && !p.busy && !att.busy && (move || note.trim() !== "" || att.ready.length > 0);
   const send = async (text = note) => {
-    if (sending || p.busy || (!move && !text.trim())) return;
+    if (sending || p.busy || att.busy || (!move && !text.trim() && !att.ready.length)) return;
+    const files = uses(att, text, true);
+    if (!files) {
+      setAsking(true);
+      return;
+    }
+    setAsking(false);
     setSending(true);
     try {
-      await p.onSend(text);
+      await p.onSend(text, files.length ? files : undefined);
+      att.clear();
     } finally {
       setSending(false);
     }
@@ -245,26 +259,36 @@ export function PickPanel(p: Props) {
         {said}
       </p>
 
-      <div className="field-box flex items-end gap-2 p-1.5">
-        <textarea
-          ref={field}
-          rows={narrow ? 1 : 2}
-          aria-label={move ? "Notes for the move" : "What should change"}
-          className="field-text quiet min-h-0 flex-1 resize-none bg-transparent px-2 py-1 text-[13px] placeholder:text-[var(--t3)]"
-          placeholder={p.busy ? "The agent is still working…" : move ? "Notes (optional)" : els.length > 1 ? "What should change in all?" : "What should change?"}
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              void send();
-            } else keys(e, note !== "");
-          }}
-        />
-        {p.picker && <div className="max-w-[38%] min-w-0 shrink">{p.picker}</div>}
-        <button className="btn btn-primary shrink-0" disabled={!ready} title="Send (Enter)">
-          {sending ? "Sending…" : move ? "Move it" : "Send"} <ArrowUp />
-        </button>
+      <div {...drop.props} className={`field-box flex flex-col gap-1 p-1.5 ${drop.over ? "outline-2 outline-[var(--orange)] outline-dashed" : ""}`}>
+        <AttachTray a={att} choose cli={p.attach?.cli} asking={asking} />
+        {asking && (
+          <p role="alert" className="px-1 text-[12.5px] text-[var(--orange)]">
+            What is each file for? Choose above.
+          </p>
+        )}
+        <div className="flex items-end gap-2">
+          <textarea
+            onPaste={att.onPaste}
+            ref={field}
+            rows={narrow ? 1 : 2}
+            aria-label={move ? "Notes for the move" : "What should change"}
+            className="field-text quiet min-h-0 flex-1 resize-none bg-transparent px-2 py-1 text-[13px] placeholder:text-[var(--t3)]"
+            placeholder={p.busy ? "The agent is still working…" : move ? "Notes (optional)" : els.length > 1 ? "What should change in all?" : "What should change?"}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void send();
+              } else keys(e, note !== "");
+            }}
+          />
+          <AttachButton a={att} disabled={sending || p.busy} />
+          {p.picker && <div className="max-w-[38%] min-w-0 shrink">{p.picker}</div>}
+          <button className="btn btn-primary shrink-0" disabled={!ready} title="Send (Enter)">
+            {sending ? "Sending…" : move ? "Move it" : "Send"} <ArrowUp />
+          </button>
+        </div>
       </div>
     </form>
   );

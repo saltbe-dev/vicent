@@ -14,7 +14,7 @@ import { PickPanel, type QuickOp } from "./PickPanel";
 import { AddFrame } from "./AddFrame";
 import { Library } from "./Library";
 import { Export } from "./Export";
-import { ModelPicker } from "./ModelPicker";
+import { ModelPicker, useModels } from "./ModelPicker";
 import { Feed } from "./Feed";
 import { BrandPanel, useLookInRepo } from "./Brand";
 import { posts } from "../lib/feed";
@@ -58,6 +58,7 @@ export function ProjectView({ id }: { id: string }) {
   waitingRef.current = waiting;
   const [tab, setTab] = useState<"chat" | "history" | "library" | "brand">("chat");
   const lookRepo = useLookInRepo(id);
+  const { models } = useModels(id);
   const [tokens, setTokens] = useState<Token[]>([]);
   const [components, setComponents] = useState<Component[]>([]);
   const [highlight, setHighlight] = useState<string[]>([]);
@@ -381,11 +382,11 @@ export function ProjectView({ id }: { id: string }) {
     setMore(false);
   };
 
-  const sendPick = async (note: string) => {
+  const sendPick = async (note: string, files?: { id: string; use?: string }[]) => {
     if (!pick) return;
     setError("");
     try {
-      await api.ask(id, { text: note, frame: pick.frame, pick: pickBody(pick.msg) });
+      await api.ask(id, { text: note, frame: pick.frame, pick: pickBody(pick.msg), files });
       if (pick.msg.kind === "move") {
         // The page was never changed: it shows the old order until the
         // agent's edit reaches it, and the selector says when it does.
@@ -639,6 +640,7 @@ export function ProjectView({ id }: { id: string }) {
               more={more}
               focusSignal={focusSignal}
               onSend={sendPick}
+              attach={{ scope: id, cli: models?.choice.cli }}
               picker={<ModelPicker project={id} />}
               onCancel={dropPick}
               onGo={go1}
@@ -683,7 +685,8 @@ export function ProjectView({ id }: { id: string }) {
                     }
                   : undefined
               }
-              onSend={(text) => api.ask(id, { text }).then(() => undefined, fail)}
+              onSend={(text, files) => api.ask(id, { text, files }).then(() => undefined, fail)}
+              attach={{ scope: id, choose: true, cli: models?.choice.cli }}
               onStop={() => api.cancel(id).catch(fail)}
               picker={<ModelPicker project={id} />}
               project={id}
