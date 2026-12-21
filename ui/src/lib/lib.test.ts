@@ -6,7 +6,7 @@ import { ask, dialogKey, listen, tabWraps, type Asked } from "./ask";
 import { captionAt, captionStyle, clock, cropBox, cutAt, defaultExportDir, editedLength, exportLabel, kept, outTime, skipTo, waveform, withCut, withRestored, type VideoExport } from "./video";
 import { shortPath } from "./paths";
 import { starters } from "./starters";
-import { fit, fitPad, inside, openArea, pinch, visible, zoomAt, zoomIn } from "./canvas";
+import { fit, fitPad, inside, openArea, pinch, showsSize, visible, zoomAt, zoomIn } from "./canvas";
 import { actionOf, lastUndoable } from "./history";
 import { describe as describeEl, fileLine, foldPath, nameParts, pickBody, pickStep, placePanel, readPick, sourceOf } from "./pick";
 import type { HistoryEntry } from "./api";
@@ -429,6 +429,14 @@ describe("a path on a card", () => {
     expect(shortPath("/Users/ana/Documents/Clients 2026/Shoe shop/site")).toBe("…/Shoe shop/site");
     expect(shortPath("/home/ana/Vicent")).toBe("/home/ana/Vicent");
     expect(shortPath("C:\\Users\\ana\\Documents\\Design\\site")).toBe("…\\Design\\site");
+  });
+});
+
+describe("a frame's label", () => {
+  it("keeps the name and drops the size when both do not fit", () => {
+    expect(showsSize("Carrinho", "390×844", 390 * 0.86, 12)).toBe(true);
+    expect(showsSize("Carrinho", "390×844", 390 * 0.3, 12)).toBe(false); // zoomed out: "Carrinho", not "C 390×844"
+    expect(showsSize("A long name for a screen", "1440×900", 200, 12)).toBe(false);
   });
 });
 

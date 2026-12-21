@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import type { Frame } from "../lib/api";
-import { fit, fitPad, inside, openArea, pinch, visible, zoomAt, zoomIn, type Point, type Rect, type View } from "../lib/canvas";
+import { fit, fitPad, inside, openArea, pinch, showsSize, visible, zoomAt, zoomIn, type Point, type Rect, type View } from "../lib/canvas";
 
 /** The sandbox of a frame: the page runs, but cannot reach the UI around it. */
 const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads";
@@ -216,11 +216,11 @@ export function Canvas(p: Props) {
                 className="absolute bottom-full left-0 flex w-full cursor-grab items-center justify-between gap-2 pb-[0.4em] text-[var(--t2)] select-none"
                 style={{ fontSize: label }}
                 onPointerDown={(e) => frameDown(e, f)}
-                title="Click to zoom to this frame, drag to move it"
+                title={`${f.name}, ${f.width}×${f.height}. Click to zoom to this frame, drag to move it`}
               >
                 <span className={`truncate font-medium ${p.selected === f.id ? "text-[var(--blue)]" : ""}`}>{f.name}</span>
                 <span className="flex shrink-0 items-center gap-[0.6em] text-[var(--t3)]">
-                  {f.width}×{f.height}
+                  {showsSize(f.name, `${f.width}×${f.height}`, f.width * view.zoom, label * view.zoom) && `${f.width}×${f.height}`}
                   <FrameMenu onAction={(a) => p.onFrameMenu(f.id, a)} />
                 </span>
               </div>

@@ -106,3 +106,14 @@ export function visible(r: Rect, v: View, vw: number, vh: number, margin = 200):
   const y = r.y * v.zoom + v.y;
   return x + r.width * v.zoom > -margin && y + r.height * v.zoom > -margin && x < vw + margin && y < vh + margin;
 }
+
+/**
+ * Whether a frame's size ("390×844") fits next to its name over the frame,
+ * which is `width` wide on the screen with letters of `font` px. The name
+ * comes first: the size is what goes when there is no room for both.
+ */
+export function showsSize(name: string, size: string, width: number, font: number): boolean {
+  const letter = font * 0.6;
+  const menu = font * 2.4;
+  return name.length * letter + size.length * letter + menu + font <= width;
+}
