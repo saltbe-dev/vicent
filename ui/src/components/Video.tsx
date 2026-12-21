@@ -59,6 +59,7 @@ import {
   type VideoExport,
 } from "../lib/video";
 import { Chat } from "./Chat";
+import { useMedia, useRoom } from "../lib/room";
 import { HistoryList, PresetPicker, Range } from "./Photos";
 
 /** The videos: added from the allowed folders, prepared, opened to edit. */
@@ -490,9 +491,20 @@ export function VideoEditor({ video, onBack }: { video: Video; onBack: () => voi
   const len = shown ? editedLength(shown.cuts, dur) : dur;
   const inCut = shown ? cutAt(shown.cuts, time) : null;
 
+  // The panel ends where the screen ends, so a conversation scrolls inside
+  // it and the field to write in stays in view. On a narrow screen, while
+  // talking, the editor is one screen tall: the video on top, the
+  // conversation under it.
+  const wide = useMedia("(min-width: 1024px)");
+  const talking = tab === "agent" && !wide;
+  const root = useRef<HTMLDivElement>(null);
+  const side = useRef<HTMLElement>(null);
+  const rootRoom = useRoom(root, wide ? 40 : 24, talking);
+  const sideRoom = useRoom(side, 40, wide);
+
   return (
-    <div className="space-y-4">
-      <header className="flex flex-wrap items-center gap-2">
+    <div ref={root} className={talking ? "flex flex-col gap-3" : "space-y-4"} style={talking && rootRoom ? { height: Math.max(rootRoom, 420) } : undefined}>
+      <header className="flex shrink-0 flex-wrap items-center gap-2">
         <button type="button" className="btn btn-ghost btn-icon" aria-label="Back to the videos" onClick={onBack}>
           <ArrowLeft />
         </button>
@@ -517,10 +529,10 @@ export function VideoEditor({ video, onBack }: { video: Video; onBack: () => voi
           </button>
         </p>
       )}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_22rem] lg:grid-rows-[auto_1fr]">
-        <section className="min-w-0 space-y-2 lg:col-start-1">
-          <div className="sticky top-0 z-10 -mx-4 bg-[var(--bg)] px-4 pt-1 pb-2 sm:static sm:mx-0 sm:px-0 sm:pt-0">
-            <div className="relative grid h-[38vh] place-items-center sm:h-[min(56vh,34rem)] overflow-hidden rounded-xl bg-black" onClick={toggle}>
+      <div className={talking ? "flex min-h-0 flex-1 flex-col gap-3" : "grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_22rem] lg:grid-rows-[auto_1fr] lg:items-start"}>
+        <section className={`min-w-0 space-y-2 lg:col-start-1 ${talking ? "shrink-0" : ""}`}>
+          <div className={talking ? "" : "sticky top-0 z-10 -mx-4 bg-[var(--bg)] px-4 pt-1 pb-2 sm:static sm:mx-0 sm:px-0 sm:pt-0"}>
+            <div className={`relative grid place-items-center overflow-hidden rounded-xl bg-black ${talking ? "h-[26dvh] min-h-32" : "h-[38vh] sm:h-[min(56vh,34rem)]"}`} onClick={toggle}>
               <video
                 ref={videoEl}
                 src={proxyURL(video.id)}
@@ -582,7 +594,7 @@ export function VideoEditor({ video, onBack }: { video: Video; onBack: () => voi
               </label>
             </div>
           </div>
-          {shown && (
+          {shown && !talking && (
             <Timeline
               video={video}
               edit={shown}
@@ -599,15 +611,19 @@ export function VideoEditor({ video, onBack }: { video: Video; onBack: () => voi
           )}
           <p className="hidden text-[11.5px] text-[var(--t3)] sm:block">Drag on the timeline to select, then Cut (Delete) or Caption. Space plays. Ctrl/⌘ Z undoes.</p>
         </section>
-        <aside className="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1">
-          <nav className="mb-3 flex gap-1 overflow-x-auto pb-1 lg:flex-wrap" aria-label="Editor panels">
+        <aside
+          ref={side}
+          className={`flex min-w-0 flex-col lg:sticky lg:top-0 lg:col-start-2 lg:row-span-2 lg:row-start-1 ${talking ? "min-h-0 flex-1" : ""}`}
+          style={wide && sideRoom ? { maxHeight: Math.max(sideRoom, 360) } : undefined}
+        >
+          <nav className="mb-3 flex shrink-0 gap-1 overflow-x-auto pb-1 lg:flex-wrap" aria-label="Editor panels">
             {TABS.map((t) => (
               <button key={t.id} type="button" className="btn shrink-0 px-2.5" aria-pressed={tab === t.id} onClick={() => setTab(t.id)}>
                 <t.icon /> {t.name}
               </button>
             ))}
           </nav>
-          <div className="card flex max-h-[calc(100vh-10rem)] min-h-[24rem] flex-col overflow-hidden">
+          <div className={`card flex flex-col overflow-hidden ${wide && tab === "agent" ? "min-h-0 shrink grow basis-[100vh]" : wide || talking ? "min-h-0 flex-1" : "min-h-[24rem]"}`}>
             {!view || !shown ? (
               <p className="p-4 text-[13px] text-[var(--t2)]">Loading…</p>
             ) : tab === "agent" ? (
