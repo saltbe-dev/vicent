@@ -1064,6 +1064,8 @@ func (s *Server) bridgeTunnel(w http.ResponseWriter, r *http.Request) {
 	}
 	t.OnPorts = func([]tunnel.Port) {
 		s.Hub.Publish(events.Event{Type: "brine", Project: p.ID, Data: "tunnel"})
+		// What failed before the session's server was reachable may work now.
+		go s.recheck(p, l)
 		go func() { // a sample service comes back where the session's port went
 			if s.liveOf(p.ID) == l {
 				s.applyLayer(l)

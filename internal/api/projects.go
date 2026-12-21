@@ -39,6 +39,8 @@ type live struct {
 	last *lastRun
 	// tunnel is the way to the session's own ports, while Brine keeps it.
 	tunnel *tunnel.Tunnel
+	// opened is when the project opened here (the tunnel comes after).
+	opened time.Time
 	// health is what is known about each frame's page (screens.go).
 	health map[string]health
 	// layer is what stands in, in the preview only, for what the app could
@@ -529,7 +531,16 @@ func (s *Server) open(p state.Project) (*live, error) {
 	} else if pv, err = preview.Open(s.UIOrigin(), CookieName); err != nil {
 		return nil, err
 	}
-	l := &live{id: p.ID, dir: p.Dir, preview: pv}
+	l := &live{id: p.ID, dir: p.Dir, preview: pv, opened: time.Now()}
+	if p.Brine != nil && s.Embed != nil {
+		// Brine opens the tunnel to the session's ports after the project
+		// opens: when the wait is over, the pages look again.
+		time.AfterFunc(tunnelWait+time.Second, func() {
+			if s.liveOf(p.ID) == l {
+				s.recheck(p, l)
+			}
+		})
+	}
 	if st, err := os.Stat(filepath.Join(p.Dir, project.File)); err == nil {
 		l.cfgMod = st.ModTime()
 	}

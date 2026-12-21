@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"net/http"
+	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -61,7 +63,10 @@ type health struct {
 	Samples []string
 	// Page: a page in a browser said so (else the daemon's own look).
 	Page bool
-	At   time.Time
+	// Connecting: requests failed while the tunnel to the session's
+	// server was still to come; not a trouble yet.
+	Connecting bool
+	At         time.Time
 }
 
 // screen is one frame as the page and Brine are told about it.
@@ -239,6 +244,9 @@ func (s *Server) screenOf(p state.Project, l *live, f project.Frame) screen {
 		still(reason)
 		return sc
 	}
+	if h.Connecting {
+		sc.Reason = h.Reason
+	}
 	sc.Samples = append(sc.Samples, l.standIns(f)...)
 	if len(sc.Samples) > 0 {
 		sc.View = ViewSample
@@ -309,6 +317,9 @@ func (s *Server) frameHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h := judge(rep, cfg.Frames[i].Path)
+	if h.Trouble == TroubleRequests && s.awaitingTunnel(p, l) {
+		h.Trouble, h.Reason, h.Connecting = "", "Connecting to the session's server…", true
+	}
 	if s.setHealth(l, cfg.Frames[i].ID, h) {
 		s.publishScreens(p)
 		s.troubled(p, l, cfg.Frames[i], h)
@@ -331,6 +342,45 @@ func (s *Server) setHealth(l *live, frame string, h health) bool {
 	}
 	l.health[frame] = h
 	return !had || old.Trouble != h.Trouble || old.Reason != h.Reason || strings.Join(old.Samples, "\n") != strings.Join(h.Samples, "\n")
+}
+
+// tunnelWait is how long a session's project waits for Brine's tunnel
+// to its server before a page's failed requests count as trouble
+// (VICENT_TUNNEL_WAIT, a Go duration, changes it: for tests).
+var tunnelWait = func() time.Duration {
+	if d, err := time.ParseDuration(os.Getenv("VICENT_TUNNEL_WAIT")); err == nil && d >= 0 {
+		return d
+	}
+	return 20 * time.Second
+}()
+
+// awaitingTunnel: the project came from a session, runs inside Brine, and
+// the tunnel to the session's server is not up yet, but may still come.
+func (s *Server) awaitingTunnel(p state.Project, l *live) bool {
+	if p.Brine == nil || s.Embed == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.tunnel == nil && time.Since(l.opened) < tunnelWait
+}
+
+// recheck forgets what the pages said of their requests (the session's
+// server may answer now, or the wait for it is over) and asks the page
+// to load the frames in trouble again.
+func (s *Server) recheck(p state.Project, l *live) {
+	ids := []string{}
+	l.mu.Lock()
+	for id, h := range l.health {
+		if h.Connecting || h.Trouble == TroubleRequests || h.Trouble == TroubleSignIn {
+			delete(l.health, id)
+			ids = append(ids, id)
+		}
+	}
+	l.mu.Unlock()
+	sort.Strings(ids)
+	s.publishScreens(p)
+	s.Hub.Publish(events.Event{Type: "recheck", Project: p.ID, Data: ids})
 }
 
 // forgetHealth drops what was known: the app starts again, or its code changed.

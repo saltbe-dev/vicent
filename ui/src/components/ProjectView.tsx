@@ -76,6 +76,10 @@ export function ProjectView({ id }: { id: string }) {
   // The copy of a Brine session's app: where it came from and what is not sent yet.
   const [link, setLink] = useState<SessionLink | undefined>();
   const [screens, setScreens] = useState<Record<string, Screen>>({});
+  // The session's server came (the tunnel) or its settings did: the frames
+  // that could not get their data load again.
+  const [recheck, setRecheck] = useState<{ ids?: string[] } | null>(null);
+  const afterSettings = useRef(false);
   const [peek, setPeek] = useState<string[]>([]); // frames shown live whatever their page's state
   const [sent, setSent] = useState<"" | "asked" | "returned">("");
   const [about, setAbout] = useState(false);
@@ -157,6 +161,10 @@ export function ProjectView({ id }: { id: string }) {
             break;
           case "dev":
             setDev(e.data as DevStatus);
+            if (afterSettings.current && (e.data as DevStatus).state === "running") {
+              afterSettings.current = false;
+              setRecheck({});
+            }
             break;
           case "tokens":
             setTokens(e.data as Token[]);
@@ -174,6 +182,10 @@ export function ProjectView({ id }: { id: string }) {
             if (e.data === "returned") setSent("returned");
             if (e.data === "undone") setSent("");
             if (e.data === "repaired") setRepaired((n) => n + 1);
+            if (e.data === "settings") afterSettings.current = true;
+            break;
+          case "recheck":
+            setRecheck({ ids: e.data as string[] });
             break;
           case "screens":
             setScreens(byId(e.data as Screen[]));
@@ -290,6 +302,18 @@ export function ProjectView({ id }: { id: string }) {
     if (repaired) reloadFrames();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repaired]);
+  const screensRef = useRef(screens);
+  screensRef.current = screens;
+  useEffect(() => {
+    if (!recheck || !pv?.preview) return;
+    frameEls.forEach((el, fid) => {
+      const f = frames.find((x) => x.id === fid);
+      const sc = screensRef.current[fid];
+      const again = recheck.ids ? recheck.ids.includes(fid) : !!sc && (!!sc.trouble || sc.view !== "live");
+      if (f && again) el.src = pv.preview + f.path;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recheck]);
   const onScreen = (fid: string, a: "again" | "live" | "still" | "stop" | "nosamples") => {
     if (a === "live") setPeek((l) => [...l.filter((x) => x !== fid), fid]);
     else setPeek((l) => l.filter((x) => x !== fid));

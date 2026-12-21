@@ -96,6 +96,7 @@ func startEmbeddedWith(t *testing.T, env ...string) *embedded {
 		"VICENT_EMBEDDED=1", "VICENT_DATA_DIR="+data, "VICENT_LISTEN="+e.ui, "VICENT_PREVIEW_LISTEN="+e.frames,
 		strings.Join([]string{embed.EnvSecretFile, e.secretFile}, "="),
 		"VICENT_CLAUDE_BIN="+filepath.Join(bin, "claude"),
+		"VICENT_TUNNEL_WAIT=0s", // tests that wait for the tunnel set their own
 		"FAKEDEV="+filepath.Join(bin, "fakedev"),
 		// What the fakes read reaches them the way a person would let it.
 		"VICENT_PASS_ENV=FAKEDEV,FAKE_REPAIR,FAKE_API_PORT,FAKE_DB_PORT,FAKE_SIGNIN",

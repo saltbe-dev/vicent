@@ -1220,3 +1220,43 @@ func TestBridgeRepairNoClaude(t *testing.T) {
 		t.Error("a repair ran without Claude")
 	}
 }
+
+// While Brine's tunnel to the session's server is still to come, a page's
+// failed requests are not a trouble yet, and no repair starts; when the
+// wait is over they are.
+func TestTunnelAwaited(t *testing.T) {
+	needNPM(t)
+	plan := filepath.Join(t.TempDir(), "plan.json")
+	e := startEmbeddedWith(t, "VICENT_TUNNEL_WAIT=4s", "FAKE_REPAIR="+plan)
+	s := newSession(t, map[string]string{"package.json": `{"name":"app","private":true,"scripts":{"dev":"exec \"$FAKEDEV\""}}` + "\n"})
+	base, bundle := s.snapshot()
+	code, o := e.sendWith(map[string]any{"link": "tunnel:/", "name": "Tunnel", "base": base, "paths": []string{"/"}}, bundle, nil)
+	if code != http.StatusCreated {
+		t.Fatalf("open: %d %+v", code, o)
+	}
+	opened := time.Now()
+	e.waitRunning(o.ID)
+	report := map[string]any{"first": "/", "path": "/", "failed": []map[string]any{{"method": "GET", "url": "/api/products", "status": 502}}}
+	if code := e.json("POST", "/api/projects/"+o.ID+"/frames/home/health", report, nil); code != 200 {
+		t.Fatalf("health: %d", code)
+	}
+	if time.Since(opened) > 3*time.Second {
+		t.Skip("the app took too long to start to see the wait")
+	}
+	sc := e.screens(o.ID)["home"]
+	if sc.Trouble != "" || sc.View != "live" || !strings.Contains(sc.Reason, "Connecting to the session's server") {
+		t.Fatalf("while the tunnel is awaited: %+v", sc)
+	}
+	if _, err := os.Stat(plan + ".calls"); err == nil {
+		t.Error("a repair started while the tunnel was awaited")
+	}
+	// The wait is over: the page looks again, and the failure counts.
+	time.Sleep(time.Until(opened.Add(5500 * time.Millisecond)))
+	if sc := e.screens(o.ID)["home"]; sc.Reason != "" {
+		t.Errorf("after the wait, what the page said is forgotten: %+v", sc)
+	}
+	_ = e.json("POST", "/api/projects/"+o.ID+"/frames/home/health", report, nil)
+	if sc := e.screens(o.ID)["home"]; sc.Trouble != "requests" {
+		t.Errorf("after the wait: %+v", sc)
+	}
+}
