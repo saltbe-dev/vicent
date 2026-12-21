@@ -34,7 +34,7 @@ export type PickMessage =
 export type PickStep = "parent" | "child" | "prev" | "next";
 
 export type PickCommand =
-  | { cmd: "on" | "off" | "clear" | "undo" | "sent" | "first" }
+  | { cmd: "on" | "off" | "clear" | "undo" | "sent" | "first" | "leave" }
   | { cmd: "go"; to: PickStep | number }
   | { cmd: "more"; on: boolean }
   | { cmd: "drop"; index: number }

@@ -92,6 +92,7 @@
     else if (c.cmd === "first") first();
     else if (c.cmd === "more") more = !!c.on;
     else if (c.cmd === "drop") unpick(c.index);
+    else if (c.cmd === "leave") leave();
     else if (c.cmd === "peek") {
       peek = typeof c.up === "number" && primary() ? above(primary(), c.up) : null;
       draw();
@@ -105,6 +106,9 @@
     ["pointerdown", onDown, true],
     ["pointerup", onUp, true],
     ["pointercancel", cancelPress, true],
+    ["pointerout", onOut, { capture: true, passive: true }],
+    ["mouseout", onOut, { capture: true, passive: true }],
+    ["blur", onBlur, false],
     ["mousedown", block, true],
     ["mouseup", block, true],
     ["click", onClick, true],
@@ -349,6 +353,27 @@
       hover = el;
       draw();
     }
+  }
+
+  // The pointer left the frame's page (for the canvas, another frame, the
+  // panel): nothing here is pointed at any more.
+  function onOut(e) {
+    if (e.relatedTarget || (e.pointerType && e.pointerType === "touch")) return;
+    leave();
+  }
+
+  function onBlur(e) {
+    if (e.target === win && !press) leave();
+  }
+
+  // leave: nothing is under the pointer until it moves here again. What is
+  // picked stays picked.
+  function leave() {
+    if (press && press.dragging) return;
+    point = null;
+    if (!hover) return;
+    hover = null;
+    draw();
   }
 
   function onDown(e) {
@@ -1506,6 +1531,11 @@
     div.style.top = (r.top >= 24 ? r.top - 23 : r.height > 80 ? r.top + 4 : r.bottom + 5) + "px";
   }
 
+  // near: two names that would lie over each other.
+  function near(a, b) {
+    return Math.abs(parseFloat(a.style.top) - parseFloat(b.style.top)) < 22 && Math.abs(parseFloat(a.style.left) - parseFloat(b.style.left)) < 160;
+  }
+
   // ResizeObserver on what is drawn: a size change redraws it.
   function track(els) {
     if (!sizes) return;
@@ -1547,6 +1577,8 @@
     if (focus && !moving) {
       place(o.hover, focus.getBoundingClientRect());
       name(o.hoverName, nameOf(focus), focus.getBoundingClientRect());
+      // One name at a time in one place: the selection's stays.
+      if (main && near(o.hoverName, o.selName)) hide(o.hoverName);
     } else {
       hide(o.hover);
       hide(o.hoverName);

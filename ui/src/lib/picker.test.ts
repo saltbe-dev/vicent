@@ -20,6 +20,8 @@ interface Page {
   cancelled: number;
   /** How long each slide took, in ms. */
   took: number[];
+  /** The selector's own overlay. */
+  root: ShadowRoot | null;
 }
 
 /** A layout for jsdom, which has none: data-r="x,y,w,h", else a small box. */
@@ -44,6 +46,13 @@ function boot(html: string): Page {
     moves: new Map(),
     cancelled: 0,
     took: [],
+    root: null,
+  };
+  const attach = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function (init) {
+    const root = attach.call(this, init);
+    if (this.localName === "vicent-pick") page.root = root;
+    return root;
   };
   const parent = { postMessage: (m: { vicentPick: Msg }) => page.sent.push(m.vicentPick) };
   const onMessage: ((e: unknown) => void)[] = [];
@@ -157,6 +166,61 @@ describe("names", () => {
     expect(p.last("select").els[0].words).toBe("Hello there");
     click($("#b"));
     expect(p.last("select").els[0].words).toBeUndefined();
+  });
+});
+
+describe("what the pointer is on", () => {
+  const html = `<main id="m" data-r="0,0,400,400"><h1 id="t" data-r="20,40,200,30">Tasks</h1><p id="p" data-r="20,100,200,30">Medium</p></main>`;
+  const shown = (p: Page, cls: string) => (p.root!.querySelector(cls) as HTMLElement).style.display !== "none";
+  const out = () => window.dispatchEvent(Object.assign(new MouseEvent("pointerout", { bubbles: true, relatedTarget: null }), { pointerType: "mouse" }));
+
+  it("is outlined and named, until the pointer leaves the frame", () => {
+    const p = boot(html);
+    pointer("pointermove", 30, 110);
+    expect(shown(p, ".h")).toBe(true);
+    expect(p.root!.querySelector(".lh")!.textContent).toBe("Text · Medium");
+    out();
+    expect(shown(p, ".h")).toBe(false);
+    expect(shown(p, ".lh")).toBe(false);
+  });
+
+  it("does not come back when the page changes after the pointer left", async () => {
+    const p = boot(html);
+    pointer("pointermove", 30, 110);
+    out();
+    $("#p")!.textContent = "Large"; // a change applied from the panel
+    await frame();
+    await frame();
+    expect(shown(p, ".h")).toBe(false);
+    expect(shown(p, ".lh")).toBe(false);
+  });
+
+  it("goes when the UI says the pointer is elsewhere, and what is picked stays", () => {
+    const p = boot(html);
+    click($("#t"));
+    pointer("pointermove", 30, 110);
+    expect(shown(p, ".lh")).toBe(true);
+    p.cmd({ cmd: "leave" });
+    expect(shown(p, ".h")).toBe(false);
+    expect(shown(p, ".lh")).toBe(false);
+    expect(shown(p, ".ls")).toBe(true);
+    expect(p.root!.querySelector(".ls")!.textContent).toBe("Title · Tasks");
+  });
+
+  it("is not named over the name of what is picked", () => {
+    const p = boot(`<section id="s" data-r="20,40,300,200"><div id="d" data-r="20,40,300,60">Inside</div></section>`);
+    click($("#s"));
+    pointer("pointermove", 30, 50); // its first child, at the same corner
+    expect(shown(p, ".h")).toBe(true);
+    expect(shown(p, ".lh")).toBe(false);
+    expect(shown(p, ".ls")).toBe(true);
+  });
+
+  it("is gone when Select is turned off", () => {
+    const p = boot(html);
+    pointer("pointermove", 30, 110);
+    p.cmd({ cmd: "off" });
+    expect(document.querySelector("vicent-pick")).toBeNull();
   });
 });
 

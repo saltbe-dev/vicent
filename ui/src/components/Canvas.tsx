@@ -14,6 +14,8 @@ interface Props {
   /** Frames to point out (those that use a component). */
   highlight?: string[];
   onFrameLoad: (id: string) => void;
+  /** The pointer came into a frame's page, or left it. */
+  onFramePointer?: (id: string, inside: boolean) => void;
   onMoveFrame: (id: string, x: number, y: number) => void;
   onFrameMenu: (id: string, action: "remove" | "reload" | "tab") => void;
   fitSignal: number;
@@ -240,6 +242,8 @@ export function Canvas(p: Props) {
                     className="block border-0"
                     style={{ pointerEvents: drag ? "none" : "auto" }}
                     onLoad={() => p.onFrameLoad(f.id)}
+                    onPointerEnter={() => p.onFramePointer?.(f.id, true)}
+                    onPointerLeave={() => p.onFramePointer?.(f.id, false)}
                   />
                 ) : (
                   <div className="grid h-full place-items-center bg-[var(--panel-2)] text-[var(--t3)]" style={{ fontSize: label * 1.2 }}>

@@ -154,7 +154,9 @@ export function ProjectView({ id }: { id: string }) {
       if (m.kind === "select" || m.kind === "move") {
         // One pick at a time: the others are cleared.
         frameEls.forEach((el, fid) => {
-          if (fid !== frame) el.contentWindow?.postMessage(pickCommand("clear"), pv!.preview!);
+          if (fid === frame) return;
+          el.contentWindow?.postMessage(pickCommand("clear"), pv!.preview!);
+          el.contentWindow?.postMessage(pickCommand("leave"), pv!.preview!);
         });
         setPick({ frame, msg: m, rect: m.rect });
       } else if (m.kind === "rect") setPick((p) => (p && p.frame === frame ? { ...p, rect: m.rect } : p));
@@ -175,6 +177,13 @@ export function ProjectView({ id }: { id: string }) {
       setMore(false);
     }
   }, [selecting, tell]);
+  // The pointer is in one frame at most: what the others showed under it goes.
+  const onFramePointer = (fid: string, inside: boolean) => {
+    if (!selectingRef.current) return;
+    frameEls.forEach((_el, other) => {
+      if (inside ? other !== fid : other === fid) tell(other, "leave");
+    });
+  };
   const onFrameLoad = (fid: string) => {
     if (selectingRef.current) tell(fid, "on");
   };
@@ -400,6 +409,7 @@ export function ProjectView({ id }: { id: string }) {
             selected={pick?.frame ?? waiting ?? undefined}
             highlight={highlight}
             onFrameLoad={onFrameLoad}
+            onFramePointer={onFramePointer}
             onMoveFrame={onMoveFrame}
             onFrameMenu={onFrameMenu}
             fitSignal={fitSignal}
