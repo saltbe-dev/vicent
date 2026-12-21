@@ -49,8 +49,10 @@ type Server struct {
 	// OnChange is called after every change of state.
 	OnChange func(Status)
 	// OnInstalled is called after the packages were installed, before the
-	// server starts.
-	OnInstalled func()
+	// server starts. It runs on a goroutine of its own and the start waits
+	// for it only until Stop: it may take a lock held by whoever calls Stop
+	// (the project's), and Stop never waits for it. ctx ends at Stop.
+	OnInstalled func(ctx context.Context)
 	// Installs replace Install for an app Vicent did not make: the commands
 	// of its own package manager, tried in order until one works.
 	Installs [][]string
@@ -365,7 +367,16 @@ func (s *Server) install(ctx context.Context) bool {
 		_ = os.WriteFile(mark, []byte(want), 0o644)
 	}
 	if s.OnInstalled != nil {
-		s.OnInstalled()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			s.OnInstalled(ctx)
+		}()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return false
+		}
 	}
 	return true
 }

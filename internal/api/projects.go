@@ -547,7 +547,7 @@ func (s *Server) open(p state.Project) (*live, error) {
 		}
 		st.Log = nil
 		s.Hub.Publish(events.Event{Type: "dev", Project: p.ID, Data: st})
-	}, OnInstalled: func() { s.keepInstall(p) }}
+	}, OnInstalled: func(ctx context.Context) { s.keepInstall(ctx, p) }}
 	s.guestDev(l.dev, p)
 	l.dev.Secret = s.settings[p.ID]
 	s.live[p.ID] = l
@@ -763,10 +763,14 @@ var installFiles = map[string]bool{"package-lock.json": true}
 // keepInstall records what Vicent's install of the packages wrote, so it
 // does not show up as a change made outside Vicent: in the project's first
 // commit while the project is new, else as a step of its own.
-func (s *Server) keepInstall(p state.Project) {
+//
+// It waits for the project's lock on the dev server's own goroutine: who
+// holds the lock may be stopping that server (an update from Brine, a
+// delete), so a stop (ctx) leaves it with nothing to do.
+func (s *Server) keepInstall(stop context.Context, p state.Project) {
 	unlock := lockProject(p.ID)
 	defer unlock()
-	if gitOK(p) != nil {
+	if stop.Err() != nil || gitOK(p) != nil {
 		return
 	}
 	ctx := context.Background()
