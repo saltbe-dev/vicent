@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import type { Frame, Screen } from "../lib/api";
-import { fit, fitPad, inside, openArea, pinch, showsSize, visible, zoomAt, zoomIn, type Point, type Rect, type View } from "../lib/canvas";
+import { fit, fitPad, inside, openArea, pinch, showsSize, troubleWords, visible, zoomAt, zoomIn, type Point, type Rect, type View } from "../lib/canvas";
 
 /** The sandbox of a frame: the page runs, but cannot reach the UI around it. */
 const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads";
@@ -224,6 +224,8 @@ export function Canvas(p: Props) {
           const peeking = p.peek?.includes(f.id);
           // The picture from the session covers the page while the page is not a screen.
           const still = sc?.still && p.stillSrc && !peeking && (sc.view === "still" || !p.ready);
+          // In trouble with no picture and nobody working on it: a card, never a white page or the app's raw error.
+          const card = !!sc?.trouble && !still && !sc.repairing && !peeking;
           return (
             <div key={f.id} className="absolute" style={{ left: at.x, top: at.y, width: f.width, height: f.height }}>
               <div
@@ -260,14 +262,16 @@ export function Canvas(p: Props) {
                     onPointerLeave={() => p.onFramePointer?.(f.id, false)}
                   />
                 ) : (
-                  !still && (
+                  !still &&
+                  !card && (
                     <div className="grid h-full place-items-center bg-[var(--panel-2)] p-[2em] text-center text-[var(--t2)]" style={{ fontSize: label * 1.2 }}>
                       {p.ready ? "" : (sc?.reason ?? p.waiting ?? "Starting…")}
                     </div>
                   )
                 )}
                 {still && <img src={p.stillSrc!(f.id)} alt={`${f.name}, as the session shows it`} draggable={false} className="absolute inset-0 h-full w-full bg-white object-cover object-top" />}
-                {sc && (still || (sc.reason && sc.view === "live" && p.ready && !peeking) || peeking || sc.repairing) && (
+                {card && <FrameTrouble screen={sc!} name={f.name} size={label} small={f.width * view.zoom < 200} onAction={(a) => p.onScreen?.(f.id, a)} />}
+                {sc && !card && (still || (sc.reason && sc.view === "live" && p.ready && !peeking) || peeking || sc.repairing) && (
                   <FrameNote screen={sc} still={!!still} peeking={!!peeking} size={label} small={f.width * view.zoom < 200 ? "tiny" : f.width * view.zoom < 420} onAction={(a) => p.onScreen?.(f.id, a)} />
                 )}
                 {sc?.view === "sample" && <SampleMark screen={sc} size={label} onRemove={() => p.onScreen?.(f.id, "nosamples")} />}
@@ -328,7 +332,7 @@ function FrameNote({
         </button>
       ) : peeking ? (
         <button type="button" className={btn} onClick={() => onAction("still")}>
-          Back to the picture
+          {screen.still ? "Back to the picture" : "Hide the page"}
         </button>
       ) : (
         <>
@@ -342,6 +346,68 @@ function FrameNote({
           )}
         </>
       )}
+    </div>
+  );
+}
+
+/** Covers a frame in trouble that has no picture: its name, what happened, and what to do. */
+function FrameTrouble({
+  screen,
+  name,
+  size,
+  small,
+  onAction,
+}: {
+  screen: Screen;
+  name: string;
+  size: number;
+  small: boolean;
+  onAction: (a: "again" | "live") => void;
+}) {
+  const [details, setDetails] = useState(false);
+  const btn = "rounded-[0.6em] border border-[var(--line)] px-[0.9em] py-[0.5em] font-medium hover:bg-white/5";
+  return (
+    <div
+      className="absolute inset-0 grid place-items-center overflow-auto bg-[var(--panel-2)] p-[1.5em] text-left text-[var(--t1)]"
+      style={{ fontSize: size * 1.1 }}
+      role="status"
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <div className="w-full max-w-[26em]">
+        <p className="truncate font-semibold">{name}</p>
+        <p className="mt-[0.4em] text-[var(--t2)]">{troubleWords(screen)}</p>
+        {!small && screen.no_cli && (
+          <p className="mt-[0.4em] text-[var(--t2)]">No AI is signed in, so Vicent cannot look for sample data to show it with.</p>
+        )}
+        {!small && (
+          <div className="mt-[1em] flex flex-wrap gap-[0.6em]">
+            <button type="button" className={btn} onClick={() => onAction("again")}>
+              Try again
+            </button>
+            <button type="button" className={btn} aria-expanded={details} onClick={() => setDetails((d) => !d)}>
+              {details ? "Hide details" : "Show details"}
+            </button>
+          </div>
+        )}
+        {details && !small && (
+          <div className="mt-[1em] space-y-[0.5em] text-[0.9em] text-[var(--t2)]">
+            {screen.reason && <p>{screen.reason}</p>}
+            {screen.detail && <p className="font-mono break-words whitespace-pre-wrap">{screen.detail}</p>}
+            {(screen.failed ?? []).length > 0 && (
+              <ul className="font-mono break-all">
+                {screen.failed!.map((f, i) => (
+                  <li key={i}>
+                    {f.method} {f.url} {f.status ? f.status : "(no answer)"}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <button type="button" className={btn} onClick={() => onAction("live")}>
+              {screen.trouble === "sign-in" ? "Sign in here" : "See the page anyway"}
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

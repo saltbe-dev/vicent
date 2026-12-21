@@ -6,7 +6,7 @@ import { ask, dialogKey, listen, tabWraps, type Asked } from "./ask";
 import { CAPTION, captionAt, captionStyle, restyled, clock, cropBox, cutAt, defaultExportDir, editedLength, exportLabel, kept, outTime, skipTo, waveform, withCut, withRestored, type VideoExport } from "./video";
 import { shortPath } from "./paths";
 import { starters } from "./starters";
-import { fit, fitPad, inside, openArea, pinch, showsSize, visible, zoomAt, zoomIn } from "./canvas";
+import { fit, fitPad, inside, openArea, pinch, showsSize, troubleWords, visible, zoomAt, zoomIn } from "./canvas";
 import { actionOf, lastUndoable } from "./history";
 import { describe as describeEl, fileLine, foldPath, nameParts, pickBody, pickStep, placePanel, readPick, sourceOf } from "./pick";
 import type { HistoryEntry } from "./api";
@@ -473,5 +473,16 @@ describe("two fingers on the canvas", () => {
   it("leaves less room around the frames on a phone", () => {
     expect(fitPad({ x: 0, y: 0, width: 374, height: 600 })).toBe(16);
     expect(fitPad({ x: 0, y: 0, width: 1000, height: 600 })).toBe(48);
+  });
+});
+
+describe("a frame in trouble", () => {
+  it("says what happened in one plain sentence, never the app's own words", () => {
+    const raw = "[plugin:vite:import-analysis] Failed to resolve import \"./x\" from \"src/App.tsx\"";
+    expect(troubleWords({ trouble: "build", reason: "The app has an error on this screen: " + raw })).toBe("The app has an error, so this screen cannot be shown.");
+    expect(troubleWords({ trouble: "build", reason: "The app did not start here: npm ERR!" })).toBe("The app did not start here.");
+    expect(troubleWords({ trouble: "blank", reason: "" })).toBe("This screen came up empty here.");
+    expect(troubleWords({ trouble: "requests", reason: "" })).toBe("This screen could not get the data it shows.");
+    for (const t of ["build", "page", "blank", "sign-in", "requests"] as const) expect(troubleWords({ trouble: t, reason: raw })).not.toContain("vite");
   });
 });

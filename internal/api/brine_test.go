@@ -659,6 +659,8 @@ type screenState struct {
 	ID, Name, Path, View, Reason, Trouble string
 	Still                                 bool
 	Samples                               []string
+	Detail                                string
+	NoCLI                                 bool `json:"no_cli"`
 }
 
 func (e *embedded) screens(id string) map[string]screenState {
@@ -737,7 +739,7 @@ func TestBridgeStills(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if sc["home"].View != "still" || !strings.Contains(sc["home"].Reason, "did not start") {
+	if sc["home"].View != "still" || !strings.Contains(sc["home"].Reason, "did not start") || sc["home"].Detail == "" {
 		t.Errorf("a screen of an app that did not start: %+v", sc["home"])
 	}
 	if sc["cart"].View == "still" || sc["cart"].Reason == "" {
@@ -1243,7 +1245,7 @@ func TestBridgeRepairNoClaude(t *testing.T) {
 	for i := 0; ; i++ {
 		sc := e.screens(o.ID)["account"]
 		if sc.View == "still" && sc.Trouble == "sign-in" {
-			if !strings.Contains(sc.Reason, "With Claude connected") {
+			if !strings.Contains(sc.Reason, "With Claude connected") || !sc.NoCLI {
 				t.Errorf("the reason: %q", sc.Reason)
 			}
 			break

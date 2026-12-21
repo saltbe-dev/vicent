@@ -77,6 +77,10 @@ export interface Screen {
   failed?: { method: string; url: string; status: number }[];
   /** Vicent is working on showing this screen live. */
   repairing?: boolean;
+  /** What the app itself said of the trouble. */
+  detail?: string;
+  /** Vicent would look for what this screen needs, but no AI is signed in. */
+  no_cli?: boolean;
 }
 
 export interface DevStatus {

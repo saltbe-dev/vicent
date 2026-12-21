@@ -86,6 +86,10 @@ type screen struct {
 	Failed []failedRequest `json:"failed,omitempty"`
 	// Repairing: Vicent is looking for what this screen needs.
 	Repairing bool `json:"repairing,omitempty"`
+	// Detail is what the app itself said of the trouble, for "Show details".
+	Detail string `json:"detail,omitempty"`
+	// NoCLI: a repair would be tried, but no AI CLI is signed in.
+	NoCLI bool `json:"no_cli,omitempty"`
 }
 
 // watchReport is what the watch in a page says (preview/watch.js). It
@@ -214,7 +218,7 @@ func (s *Server) screenOf(p state.Project, l *live, f project.Frame) screen {
 		still("Vicent is starting the app.")
 		return sc
 	case devserver.StateFailed:
-		sc.Trouble = TroubleBuild
+		sc.Trouble, sc.Detail = TroubleBuild, oneLine(dev.Error, 400)
 		still("The app did not start here: " + firstLine(dev.Error, 200))
 		return sc
 	case devserver.StateStopped:
@@ -231,7 +235,7 @@ func (s *Server) screenOf(p state.Project, l *live, f project.Frame) screen {
 	}
 	sc.Samples, sc.Failed = h.Samples, h.Failed
 	if h.Trouble != "" {
-		sc.Trouble = h.Trouble
+		sc.Trouble, sc.Detail = h.Trouble, h.Detail
 		reason := h.Reason
 		switch {
 		case sc.Repairing:
@@ -239,6 +243,7 @@ func (s *Server) screenOf(p state.Project, l *live, f project.Frame) screen {
 		case tried && note != "":
 			reason += " " + note
 		case p.Brine != nil && causeOf(f, h) != "" && !tried && !s.repairable():
+			sc.NoCLI = true
 			reason += " With Claude connected, Vicent can look for sample data to show it with."
 		}
 		still(reason)

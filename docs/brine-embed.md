@@ -145,7 +145,7 @@ browser never reaches it; Brine's proxy answers 404 to one too). Errors are JSON
 | --- | --- |
 | `GET /api/brine` | `{"api":1}` |
 | `POST /api/brine/projects` | multipart: `meta` (JSON `{link, name, session, base, dir, paths, missing, replace}`) first, then `bundle` (git bundle) and, if any, `stills` (zip). 201 a new project, 200 the same one brought up to date, `{id, path:"/p/<id>"}`. 409 `unsent` `{id, path, files, names}` when the copy has changes not sent and `replace` is not set |
-| `GET /api/brine/projects/{id}` | `{id, link, session, base, head, busy, dev:{state,message}, unsent:{files,additions,deletions,names}, frames:[{id,name,path,view,reason,still,trouble?,samples?,repairing?}], run:{id,state,reply,resets_at}, open, tunnel:{connected,ports}, settings}` |
+| `GET /api/brine/projects/{id}` | `{id, link, session, base, head, busy, dev:{state,message}, unsent:{files,additions,deletions,names}, frames:[{id,name,path,view,reason,still,trouble?,samples?,repairing?,detail?,no_cli?}], run:{id,state,reply,resets_at}, open, tunnel:{connected,ports}, settings}` |
 | `GET .../bundle` | `application/x-git-bundle` of base..head, one ref `refs/heads/vicent`; 204 when nothing changed. Headers `X-Vicent-Head`, `X-Vicent-Base` |
 | `POST .../returned {head}` | the person accepted up to `head`: it becomes the base |
 | `POST .../undone {head}` | the person undid that acceptance: the base goes back to what it was before it, and those changes count as not sent |
@@ -346,6 +346,10 @@ A frame of a session's app is shown by the first of these that works, and says w
    with "Try again". A frame added later (`still: false` in the project's state) gets its
    picture with `PUT .../frames/{fid}/still`. When the session's code comes again, the
    stills of the frames that stay are kept until new ones come.
+5. **Never a white page or the app's raw error.** A frame in trouble with no still and no
+   repair at work is covered by a card: the screen's name, one plain sentence, "Try again"
+   and "Show details" (the reason, `detail`, the failed requests, and a way to see the page
+   anyway). When a repair would run but no AI CLI is signed in (`no_cli`), the card says so.
 
 Without Claude, step 3 does not run and the frame says what it would do; steps 1, 2 and 4
 need no Claude.

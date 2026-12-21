@@ -1,6 +1,8 @@
 // The canvas' geometry: a world of frames, seen through a view that pans
 // and zooms.
 
+import type { Screen } from "./api";
+
 export interface View {
   x: number;
   y: number;
@@ -116,4 +118,20 @@ export function showsSize(name: string, size: string, width: number, font: numbe
   const letter = font * 0.6;
   const menu = font * 2.4;
   return name.length * letter + size.length * letter + menu + font <= width;
+}
+
+/** What went wrong, in one plain sentence. */
+export function troubleWords(sc: Pick<Screen, "trouble" | "reason">): string {
+  switch (sc.trouble) {
+    case "build":
+      return sc.reason.startsWith("The app did not start") ? "The app did not start here." : "The app has an error, so this screen cannot be shown.";
+    case "page":
+      return "The app answered this screen with an error page.";
+    case "blank":
+      return "This screen came up empty here.";
+    case "sign-in":
+      return "The app asks to sign in before it shows this screen.";
+    default:
+      return "This screen could not get the data it shows.";
+  }
 }
