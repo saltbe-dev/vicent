@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/saltbe-dev/vicent/internal/clienv"
 	"math"
 	"os"
 	"os/exec"
@@ -129,7 +130,9 @@ func (f *FFmpeg) Measure(ctx context.Context, file string) (Machine, error) {
 			args = append(args, "-vaapi_device", "/dev/dri/renderD128", "-vf", "format=nv12,hwupload")
 		}
 		args = append(args, "-c:v", e, "-f", "null", "-")
-		if exec.CommandContext(c, f.Bin, args...).Run() == nil {
+		hc := exec.CommandContext(c, f.Bin, args...)
+		hc.Env = clienv.Base()
+		if hc.Run() == nil {
 			m.Hardware = append(m.Hardware, e)
 		}
 		cancel()
@@ -153,6 +156,7 @@ func (f *FFmpeg) speed(ctx context.Context, enc string) float64 {
 	args = append(args, encodeArgs(enc, forExport, 1920, 1080)...)
 	args = append(args, "-pix_fmt", "yuv420p", "-progress", "pipe:1", "-f", "null", "-")
 	cmd := exec.CommandContext(c, f.Bin, args...)
+	cmd.Env = clienv.Base()
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return 0

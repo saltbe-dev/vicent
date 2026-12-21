@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/saltbe-dev/vicent/internal/clienv"
 	"io"
 	"os"
 	"os/exec"
@@ -53,6 +54,9 @@ type Runner struct {
 	Bin string
 	// Bins are the other CLIs, by ID ("codex", "gemini", "agy" when unset).
 	Bins map[string]string
+	// CodexHome is Vicent's own Codex folder, for a sign-in with an API
+	// key (CodexEnv).
+	CodexHome string
 	// Extra are more arguments for a CLI, by ID (tests point one at a fake
 	// model server with them).
 	Extra map[string][]string
@@ -248,6 +252,7 @@ func (r *Runner) runClaude(ctx context.Context, req Request, emit func(Message))
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = req.Dir
+	cmd.Env = clienv.For(Claude)
 	cmd.Stdin = strings.NewReader(req.Prompt)
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 5 * time.Second

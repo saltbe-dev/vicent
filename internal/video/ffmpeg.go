@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/saltbe-dev/vicent/internal/clienv"
 	"io"
 	"os"
 	"os/exec"
@@ -84,7 +85,9 @@ func Find() (*FFmpeg, error) {
 			continue
 		}
 		f := &FFmpeg{Bin: bin, ProbeBin: probe}
-		out, err := exec.Command(bin, "-hide_banner", "-version").Output()
+		vc := exec.Command(bin, "-hide_banner", "-version")
+		vc.Env = clienv.Base()
+		out, err := vc.Output()
 		if err != nil {
 			continue
 		}
@@ -99,7 +102,9 @@ func Find() (*FFmpeg, error) {
 func (f *FFmpeg) encoders() map[string]bool {
 	f.once.Do(func() {
 		f.encs = map[string]bool{}
-		out, _ := exec.Command(f.Bin, "-hide_banner", "-encoders").Output()
+		ec := exec.Command(f.Bin, "-hide_banner", "-encoders")
+		ec.Env = clienv.Base()
+		out, _ := ec.Output()
 		for _, l := range strings.Split(string(out), "\n") {
 			if fs := strings.Fields(l); len(fs) >= 2 && len(fs[0]) == 6 {
 				f.encs[fs[1]] = true
@@ -199,6 +204,7 @@ func (f *FFmpeg) Probe(ctx context.Context, path string) (Info, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, f.ProbeBin, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", "--", path)
+	cmd.Env = clienv.Base()
 	out, err := cmd.Output()
 	if err != nil {
 		return in, errors.New("this is not a video ffmpeg can read")
@@ -304,6 +310,7 @@ func (f *FFmpeg) run(ctx context.Context, dir string, args []string, progress fu
 		all = append([]string{"-progress", "pipe:1"}, all...)
 	}
 	cmd := exec.CommandContext(ctx, f.Bin, all...)
+	cmd.Env = clienv.Base()
 	cmd.Dir = dir
 	cmd.WaitDelay = 5 * time.Second
 	var stderr strings.Builder

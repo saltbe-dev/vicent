@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"github.com/saltbe-dev/vicent/internal/clienv"
 	"image"
 	"image/png"
 	"io"
@@ -111,6 +112,7 @@ func (f *FFmpeg) Levels(ctx context.Context, src string) ([]byte, error) {
 	const rate = 8000
 	cmd := exec.CommandContext(ctx, f.Bin, "-nostdin", "-hide_banner", "-loglevel", "error",
 		"-i", src, "-map", "0:a:0", "-ac", "1", "-ar", strconv.Itoa(rate), "-f", "s16le", "-acodec", "pcm_s16le", "-")
+	cmd.Env = clienv.Base()
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -163,6 +165,7 @@ func (f *FFmpeg) Still(ctx context.Context, proxy string, t float64) (*image.NRG
 	cmd := exec.CommandContext(ctx, f.Bin, "-nostdin", "-hide_banner", "-loglevel", "error",
 		"-ss", strconv.FormatFloat(math.Max(0, t), 'f', 3, 64), "-i", proxy, "-frames:v", "1", "-an",
 		"-f", "image2pipe", "-c:v", "png", "-pix_fmt", "rgba", "-")
+	cmd.Env = clienv.Base()
 	var stderr bytes.Buffer
 	cmd.Stderr = &capped{w: &stderr, n: 4 << 10}
 	out, err := cmd.Output()

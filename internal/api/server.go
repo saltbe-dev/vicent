@@ -80,6 +80,9 @@ func New(st *state.Store, hub *events.Hub, runner *agent.Runner, key []byte, log
 		}
 		return runner.BinOf(id)
 	}}
+	if runner != nil {
+		clis.CodexEnv = runner.CodexEnv
+	}
 	return &Server{Store: st, Hub: hub, Runner: runner, CLIs: clis, Key: key, Log: log, live: map[string]*live{}}
 }
 

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/saltbe-dev/vicent/internal/clienv"
 	"io"
 	"log/slog"
 	"net"
@@ -54,6 +55,9 @@ Usage:
 `
 
 func main() {
+	// The AI CLIs' sign-ins leave the environment first: nothing Vicent
+	// starts inherits them, and its own /proc/<pid>/environ has none.
+	clienv.Scrub()
 	if len(os.Args) < 2 {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
@@ -137,7 +141,7 @@ func up(args []string) error {
 		return err
 	}
 	runner := &agent.Runner{Bin: envOr("VICENT_CLAUDE_BIN", "claude"), Self: self, RunsDir: paths.Runs(dir), Bins: map[string]string{
-		agent.Codex: envOr("VICENT_CODEX_BIN", "codex"), agent.Gemini: envOr("VICENT_GEMINI_BIN", "gemini"), agent.Antigravity: envOr("VICENT_AGY_BIN", "agy")}}
+		agent.Codex: envOr("VICENT_CODEX_BIN", "codex"), agent.Gemini: envOr("VICENT_GEMINI_BIN", "gemini"), agent.Antigravity: envOr("VICENT_AGY_BIN", "agy")}, CodexHome: filepath.Join(dir, "codex-home")}
 	srv := api.New(st, events.New(), runner, key, log)
 	srv.Data = dir
 	srv.Shooter = &shot.Shooter{TempDir: filepath.Join(dir, "tmp"), NoSandbox: os.Getenv("VICENT_BROWSER_NO_SANDBOX") == "1"}
@@ -258,11 +262,11 @@ func ui(args []string) error {
 func openBrowser(u string) error {
 	switch runtime.GOOS {
 	case "darwin":
-		return exec.Command("open", u).Start()
+		return start(exec.Command("open", u))
 	case "windows":
-		return exec.Command("rundll32", "url.dll,FileProtocolHandler", u).Start()
+		return start(exec.Command("rundll32", "url.dll,FileProtocolHandler", u))
 	}
-	return exec.Command("xdg-open", u).Start()
+	return start(exec.Command("xdg-open", u))
 }
 
 func abs(p string) string {
@@ -360,4 +364,10 @@ func mcpCmd(args []string) error {
 	}
 	s := &mcpserver.Server{Project: *project, Video: *vid, Files: *files, ReadOnly: *readOnly, Socket: paths.Socket(paths.DataDir())}
 	return s.Serve(os.Stdin, os.Stdout)
+}
+
+// start starts a helper with the allowed variables only.
+func start(cmd *exec.Cmd) error {
+	cmd.Env = clienv.Base()
+	return cmd.Start()
 }

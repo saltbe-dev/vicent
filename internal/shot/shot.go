@@ -12,6 +12,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"github.com/saltbe-dev/vicent/internal/clienv"
 	"net/url"
 	"os"
 	"os/exec"
@@ -157,6 +158,8 @@ func (s *Shooter) Open(ctx context.Context, origin string) (*Session, error) {
 	}
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.ExecPath(bin),
+		chromedp.NoInheritEnv,
+		chromedp.Env(clienv.Base()...),
 		chromedp.UserDataDir(profile),
 		chromedp.Flag("block-new-web-contents", true),
 		// Only this computer: everything else goes to a proxy that is not

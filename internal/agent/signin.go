@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"github.com/saltbe-dev/vicent/internal/clienv"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,11 +28,11 @@ func (r *Runner) ClaudeState() string {
 		return ClaudeOK
 	}
 	for _, k := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"} {
-		if os.Getenv(k) != "" {
+		if clienv.Held(k) != "" {
 			return ClaudeOK
 		}
 	}
-	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+	dir := clienv.Held("CLAUDE_CONFIG_DIR")
 	if dir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {

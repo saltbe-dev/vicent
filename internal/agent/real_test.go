@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/saltbe-dev/vicent/internal/clienv"
 	"io"
 	"net"
 	"net/http"
@@ -108,22 +109,19 @@ func TestRealCLIs(t *testing.T) {
 			req := Request{CLI: id, ProjectID: "p1", Dir: project, Prompt: "Read hello.txt"}
 			switch id {
 			case Codex:
-				t.Setenv("CODEX_HOME", filepath.Join(home, "codex"))
 				os.MkdirAll(filepath.Join(home, "codex"), 0o700)
-				t.Setenv("FAKE_KEY", "sk-fake")
+				clienv.Keep(map[string]string{"CODEX_HOME": filepath.Join(home, "codex"), "OPENAI_API_KEY": "sk-fake"})
 				r.Extra = map[string][]string{Codex: {"-c", "model_provider=fake", "-c", `model_providers.fake.name="fake"`,
-					"-c", `model_providers.fake.base_url="` + url + `/v1"`, "-c", `model_providers.fake.env_key="FAKE_KEY"`,
+					"-c", `model_providers.fake.base_url="` + url + `/v1"`, "-c", `model_providers.fake.env_key="OPENAI_API_KEY"`,
 					"-c", `model_providers.fake.wire_api="responses"`}}
 				req.Model = "test-model"
 			case Gemini:
 				os.MkdirAll(filepath.Join(home, ".gemini"), 0o700)
 				os.WriteFile(filepath.Join(home, ".gemini", "settings.json"), []byte(`{"security":{"auth":{"selectedType":"gemini-api-key"}}}`), 0o600)
-				t.Setenv("GEMINI_API_KEY", "fake")
-				t.Setenv("GOOGLE_GEMINI_BASE_URL", url)
+				clienv.Keep(map[string]string{"GEMINI_API_KEY": "fake", "GOOGLE_GEMINI_BASE_URL": url})
 				req.Model = "gemini-test"
 			case Antigravity:
-				t.Setenv("AGY_LLM_GATEWAY_URL", url)
-				t.Setenv("AGY_LLM_GATEWAY_API_KEY", "fake")
+				clienv.Keep(map[string]string{"AGY_LLM_GATEWAY_URL": url, "AGY_LLM_GATEWAY_API_KEY": "fake"})
 			}
 			var tools []string
 			ctx, cancel := contextTimeout(90 * time.Second)

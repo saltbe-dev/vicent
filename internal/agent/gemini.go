@@ -94,7 +94,7 @@ func (r *Runner) runGemini(ctx context.Context, req Request, emit func(Message))
 		}
 		said.Reset()
 	}
-	p := &proc{bin: bin, dir: dir, args: append(GeminiArgs(req), r.Extra[Gemini]...), stdin: firstTurn(req), env: []string{"GEMINI_CLI_TRUST_WORKSPACE=true"}}
+	p := &proc{bin: bin, dir: dir, args: append(GeminiArgs(req), r.Extra[Gemini]...), stdin: firstTurn(req), env: []string{"GEMINI_CLI_TRUST_WORKSPACE=true"}, cli: Gemini}
 	p.each = func(line string) {
 		var ev struct {
 			Type       string          `json:"type"`

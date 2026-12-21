@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"github.com/saltbe-dev/vicent/internal/clienv"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -113,6 +114,8 @@ type CLIs struct {
 	at    time.Time
 	// Bin finds a CLI's program ("" when it is not installed).
 	Bin func(id string) string
+	// CodexEnv is Codex's environment (Runner.CodexEnv).
+	CodexEnv func() []string
 	// Embedded: Brine is the one that knows.
 	Embedded bool
 	// limits are the limits Vicent saw itself, by CLI, until they end.
@@ -233,15 +236,17 @@ func (c *CLIs) look() []CLI {
 		switch id {
 		case Codex:
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			cli.Connected = exec.CommandContext(ctx, bin, "login", "status").Run() == nil
-			if ms := codexModels(ctx, bin); len(ms) > 0 {
+			st := exec.CommandContext(ctx, bin, "login", "status")
+			st.Env = c.codexEnv()
+			cli.Connected = st.Run() == nil
+			if ms := codexModels(ctx, bin, c.codexEnv()); len(ms) > 0 {
 				cli.Models = ms
 			}
 			cancel()
 		case Gemini:
 			home, _ := os.UserHomeDir()
 			_, err := os.Stat(filepath.Join(home, ".gemini", "oauth_creds.json"))
-			cli.Connected = err == nil || os.Getenv("GEMINI_API_KEY") != "" || os.Getenv("GOOGLE_API_KEY") != ""
+			cli.Connected = err == nil || clienv.Held("GEMINI_API_KEY") != "" || clienv.Held("GOOGLE_API_KEY") != ""
 		}
 		out = append(out, cli)
 	}
@@ -249,8 +254,10 @@ func (c *CLIs) look() []CLI {
 }
 
 // codexModels is Codex's own list of models (`codex debug models`).
-func codexModels(ctx context.Context, bin string) []Model {
-	b, err := exec.CommandContext(ctx, bin, "debug", "models").Output()
+func codexModels(ctx context.Context, bin string, env []string) []Model {
+	cmd := exec.CommandContext(ctx, bin, "debug", "models")
+	cmd.Env = env
+	b, err := cmd.Output()
 	if err != nil {
 		return nil
 	}
@@ -273,4 +280,11 @@ func codexModels(ctx context.Context, bin string) []Model {
 		}
 	}
 	return out
+}
+
+func (c *CLIs) codexEnv() []string {
+	if c.CodexEnv != nil {
+		return c.CodexEnv()
+	}
+	return clienv.For(Codex)
 }

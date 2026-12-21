@@ -122,7 +122,7 @@ func (r *Runner) runAgy(ctx context.Context, req Request, emit func(Message)) (R
 	}()
 	failed, done := "", false
 	now := func() time.Time { return time.Now().UTC() }
-	p := &proc{bin: bin, dir: dir, args: append(AgyArgs(req, log), r.Extra[Antigravity]...), stdin: agyTurn(firstTurn(req))}
+	p := &proc{bin: bin, dir: dir, args: append(AgyArgs(req, log), r.Extra[Antigravity]...), stdin: agyTurn(firstTurn(req)), cli: Antigravity}
 	p.each = func(line string) {
 		var ev struct {
 			Event        string `json:"event"`

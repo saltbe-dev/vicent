@@ -66,6 +66,7 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(func() { os.RemoveAll(sockDir) })
 	data = sockDir
 	t.Setenv("VICENT_DATA_DIR", data)
+	t.Setenv("VICENT_PASS_ENV", "FAKEDEV,FAKE_REPAIR,FAKE_API_PORT,FAKE_DB_PORT,FAKE_SIGNIN")
 	t.Setenv("GIT_AUTHOR_NAME", "Test")
 	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
 	t.Setenv("GIT_COMMITTER_NAME", "Test")

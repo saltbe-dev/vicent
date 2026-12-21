@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/saltbe-dev/vicent/internal/clienv"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -52,7 +53,7 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 		cmd := exec.CommandContext(ctx, "git", append(base, args...)...)
 		cmd.Dir = dir
 		// Reading (status) takes no lock, so it never makes a write fail.
-		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_OPTIONAL_LOCKS=0")
+		cmd.Env = append(clienv.Base(), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_OPTIONAL_LOCKS=0")
 		var out, errb bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &errb
 		err := cmd.Run()
@@ -110,7 +111,7 @@ func Commit(ctx context.Context, dir, subject, body string) (string, error) {
 	args := append(identity(ctx, dir), "commit", "-q", "--no-verify", "-F", "-")
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=" + emptyHooks, "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false"}, args...)...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = append(clienv.Base(), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
 	cmd.Stdin = strings.NewReader(msg)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git commit: %w: %s", err, strings.TrimSpace(string(out)))

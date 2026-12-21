@@ -1,13 +1,72 @@
 package clienv
 
 import (
+	"os"
+	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 )
 
-func TestStrip(t *testing.T) {
-	in := []string{"PATH=/bin", "ANTHROPIC_API_KEY=a", "CLAUDE_CODE_OAUTH_TOKEN=b", "OPENAI_API_KEY=c", "CODEX_HOME=/h", "GEMINI_API_KEY=d", "GOOGLE_API_KEY=e", "AGY_ACCOUNT=f", "HOME=/home/x", "NEXT_PUBLIC_URL=x"}
-	if got := strings.Join(Strip(in), " "); got != "PATH=/bin HOME=/home/x NEXT_PUBLIC_URL=x" {
-		t.Fatal(got)
+func TestBaseAndFor(t *testing.T) {
+	t.Setenv("PATH", "/bin")
+	t.Setenv("SOME_APP_SECRET", "s3")
+	t.Setenv("DATABASE_URL", "postgres://x")
+	t.Setenv("ANTHROPIC_API_KEY", "sk-ant")
+	t.Setenv(PassEnv, "DATABASE_URL,OPENAI_API_KEY")
+	mu.Lock()
+	held = map[string]string{}
+	mu.Unlock()
+	Hold()
+	t.Cleanup(func() {
+		mu.Lock()
+		held = map[string]string{}
+		mu.Unlock()
+	})
+	Keep(map[string]string{"OPENAI_API_KEY": "sk-o", "GEMINI_API_KEY": "g", "AGY_ACCOUNT": "a", "NOT_A_CLI": "x"})
+	if os.Getenv("ANTHROPIC_API_KEY") != "" {
+		t.Fatal("still in the environment")
+	}
+	base := strings.Join(Base(), " ")
+	if !strings.Contains(base, "PATH=/bin") || !strings.Contains(base, "DATABASE_URL=") || strings.Contains(base, "SOME_APP_SECRET") || strings.Contains(base, "sk-") {
+		t.Fatalf("base: %s", base)
+	}
+	for cli, want := range map[string]string{"claude": "ANTHROPIC_API_KEY=sk-ant", "codex": "OPENAI_API_KEY=sk-o", "gemini": "GEMINI_API_KEY=g", "agy": "AGY_ACCOUNT=a"} {
+		env := strings.Join(For(cli), " ")
+		if !strings.Contains(env, want) {
+			t.Errorf("%s lacks %s", cli, want)
+		}
+		for _, other := range []string{"sk-ant", "sk-o", "AGY_ACCOUNT"} {
+			if !strings.Contains(want, other) && strings.Contains(env, other) && !(cli == "agy" && other == "AGY_ACCOUNT") {
+				t.Errorf("%s gets %s", cli, other)
+			}
+		}
+	}
+	if strings.Contains(strings.Join(For("agy"), " "), "GEMINI_API_KEY=g") == false {
+		t.Error("Antigravity lacks the Gemini key")
+	}
+}
+
+// Scrub starts the process again without the keys: what /proc shows of it
+// has none, and the keys are still held.
+func TestScrub(t *testing.T) {
+	if os.Getenv("CLIENV_SCRUB_CHILD") == "1" {
+		Scrub()
+		b, _ := os.ReadFile("/proc/self/environ")
+		os.Stdout.WriteString("held=" + Held("OPENAI_API_KEY") + "\nenviron=" + strings.ReplaceAll(string(b), "\x00", " ") + "\n")
+		os.Exit(0)
+	}
+	if runtime.GOOS != "linux" {
+		t.Skip("/proc is Linux's")
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestScrub$")
+	cmd.Env = append(os.Environ(), "CLIENV_SCRUB_CHILD=1", "OPENAI_API_KEY=sk-secret-123", "CLAUDE_CODE_OAUTH_TOKEN=tok-456")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	if !strings.Contains(s, "held=sk-secret-123") || strings.Contains(s, "environ=") && (strings.Contains(s[strings.Index(s, "environ="):], "sk-secret-123") || strings.Contains(s, "tok-456")) {
+		t.Fatalf("%s", s)
 	}
 }

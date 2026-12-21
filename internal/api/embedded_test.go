@@ -40,6 +40,7 @@ type embedded struct {
 	data       string
 	secretFile string
 	logs       *syncBuffer
+	pid        int
 }
 
 type syncBuffer struct {
@@ -96,12 +97,15 @@ func startEmbeddedWith(t *testing.T, env ...string) *embedded {
 		strings.Join([]string{embed.EnvSecretFile, e.secretFile}, "="),
 		"VICENT_CLAUDE_BIN="+filepath.Join(bin, "claude"),
 		"FAKEDEV="+filepath.Join(bin, "fakedev"),
+		// What the fakes read reaches them the way a person would let it.
+		"VICENT_PASS_ENV=FAKEDEV,FAKE_REPAIR,FAKE_API_PORT,FAKE_DB_PORT,FAKE_SIGNIN",
 		"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com")
 	cmd.Env = append(cmd.Env, env...)
 	cmd.Stdout, cmd.Stderr = e.logs, e.logs
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	e.pid = cmd.Process.Pid
 	t.Cleanup(func() {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		done := make(chan struct{})

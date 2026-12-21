@@ -2,10 +2,17 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/saltbe-dev/vicent/internal/clienv"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -65,7 +72,7 @@ func (r *Runner) runCodex(ctx context.Context, req Request, emit func(Message)) 
 	}
 	failed, done := "", false
 	now := func() time.Time { return time.Now().UTC() }
-	p := &proc{bin: bin, dir: req.Dir, args: r.CodexArgs(req), stdin: firstTurn(req)}
+	p := &proc{bin: bin, dir: req.Dir, args: r.CodexArgs(req), stdin: firstTurn(req), cli: Codex, base: r.CodexEnv()}
 	p.each = func(line string) {
 		var ev struct {
 			Type     string `json:"type"`
@@ -125,4 +132,39 @@ func (r *Runner) runCodex(ctx context.Context, req Request, emit func(Message)) 
 		return res, errors.New("Codex ended without finishing the request")
 	}
 	return res, nil
+}
+
+var codexSigning sync.Mutex
+
+// CodexEnv is Codex's environment. With an API key, Codex is signed in
+// with it (`codex login --with-api-key`) in CodexHome, a folder of
+// Vicent's own, never the folder Brine mounts for a device sign-in; the
+// key itself then stays out of Codex's environment.
+func (r *Runner) CodexEnv() []string {
+	env := clienv.For(Codex)
+	key := firstNonEmpty(clienv.Held("CODEX_API_KEY"), clienv.Held("OPENAI_API_KEY"))
+	if key == "" || r.CodexHome == "" {
+		return env
+	}
+	env = append(clienv.Without(env, "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_HOME"), "CODEX_HOME="+r.CodexHome)
+	codexSigning.Lock()
+	defer codexSigning.Unlock()
+	sum := sha256.Sum256([]byte(key))
+	mark := filepath.Join(r.CodexHome, ".vicent-key")
+	if b, err := os.ReadFile(mark); err == nil && string(b) == hex.EncodeToString(sum[:]) {
+		return env
+	}
+	bin := r.BinOf(Codex)
+	if bin == "" || os.MkdirAll(r.CodexHome, 0o700) != nil {
+		return env
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "login", "--with-api-key")
+	cmd.Env = env
+	cmd.Stdin = strings.NewReader(key + "\n")
+	if cmd.Run() == nil {
+		_ = os.WriteFile(mark, []byte(hex.EncodeToString(sum[:])), 0o600)
+	}
+	return env
 }

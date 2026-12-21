@@ -109,7 +109,9 @@ VICENT_DEV_DAEMON=http://127.0.0.1:7633 pnpm dev   # UI with hot reload, against
 ```
 
 `VICENT_DATA_DIR` moves all state; `VICENT_CLAUDE_BIN`, `VICENT_CODEX_BIN`,
-`VICENT_GEMINI_BIN` and `VICENT_AGY_BIN` pick the CLIs' programs;
+`VICENT_GEMINI_BIN` and `VICENT_AGY_BIN` pick the CLIs' programs; what Vicent starts gets
+only plain variables (`PATH`, `HOME`, the language…), so `VICENT_PASS_ENV=NAME,NAME` lets
+more through to your dev server (never an AI CLI's key);
 `VICENT_LISTEN` the web address (127.0.0.1 only for now); `VICENT_BROWSER` the browser
 that renders frames to images (`VICENT_BROWSER_NO_SANDBOX=1` only in containers that
 cannot give it a sandbox). Without a browser, the screenshot test is skipped.

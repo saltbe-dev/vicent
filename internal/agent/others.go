@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/saltbe-dev/vicent/internal/clienv"
 	"io"
 	"os"
 	"os/exec"
@@ -90,6 +91,10 @@ type proc struct {
 	args     []string
 	stdin    string
 	env      []string
+	// cli names whose variables the process gets (clienv.For), unless
+	// base is its whole environment already.
+	cli  string
+	base []string
 	// each gets every line of the output.
 	each func(line string)
 	// stderr is the end of what it wrote there.
@@ -99,9 +104,11 @@ type proc struct {
 func (p *proc) run(ctx context.Context) error {
 	cmd := exec.CommandContext(ctx, p.bin, p.args...)
 	cmd.Dir = p.dir
-	if p.env != nil {
-		cmd.Env = append(os.Environ(), p.env...)
+	base := p.base
+	if base == nil {
+		base = clienv.For(p.cli)
 	}
+	cmd.Env = append(base, p.env...)
 	cmd.Stdin = strings.NewReader(p.stdin)
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 5 * time.Second

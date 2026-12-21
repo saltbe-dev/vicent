@@ -185,10 +185,22 @@ PUT /api/brine/clis
   and a look at pictures. Without one, they use the chosen model.
 - The person's choice is kept per project; the last one is where new projects, photos and
   videos start. Claude Code with Opus before any choice.
-- Their sign-ins reach the CLIs the way Claude's does: in Vicent's environment and home, set
-  by Brine. Never through the page, a log or a project's file, and never to a project's dev
-  server: Vicent takes every AI CLI's variable (`ANTHROPIC_*`, `OPENAI_*`, `CODEX_*`,
-  `GEMINI_*`, `GOOGLE_API_KEY`, `AGY_*`, …) out of the dev server's environment.
+- Their sign-ins reach Vicent the way Claude's does: in its environment and home, set by
+  Brine. Never through the page, a log or a project's file.
+  - Vicent takes every AI CLI's variable (`ANTHROPIC_*`, `CLAUDE_CODE_*`, `OPENAI_*`,
+    `CODEX_*`, `GEMINI_*`, `GOOGLE_API_KEY`, `AGY_*`, …) out of its environment first thing,
+    keeps them in memory, and starts itself again in the same process (exec) without them,
+    so its `/proc/<pid>/environ` does not show them. (On Windows only the first part holds.)
+  - Every process it starts (a dev server, its installs and repairs, git, ffmpeg, the
+    browser for pictures, a CLI) gets an allowlist of plain variables (`PATH`, `HOME`, the
+    language, proxies and certificates, where Node's tools live), never Vicent's whole
+    environment, plus what Brine lent the app. Each CLI gets its own variables only;
+    Antigravity gets `GEMINI_API_KEY` too.
+  - Codex with an API key is signed in with `codex login --with-api-key` in a `CODEX_HOME`
+    of Vicent's own (`<data>/codex-home`), never the folder Brine mounts; the key is then out
+    of Codex's environment.
+  - The files of sign-in on disk (`~/.claude`, `~/.codex`, `~/.gemini`) stay as Claude's are
+    today: a project's dev server runs as the same user and could read them.
 - Every CLI gets the same Vicent MCP server and the same limits. Claude Code keeps its own
   file tools with the limits on its command line. The others have their own file, shell and
   web tools off and use Vicent's file tools (`read_project_file`, `list_project_files`,
