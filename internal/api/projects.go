@@ -32,9 +32,11 @@ type live struct {
 	dev     *devserver.Server
 	preview *preview.Preview
 
-	mu     sync.Mutex
-	run    *run
-	last   *lastRun
+	mu   sync.Mutex
+	run  *run
+	last *lastRun
+	// health is what is known about each frame's page (screens.go).
+	health map[string]health
 	chat   []agent.Message
 	cfgMod time.Time
 	tokMod time.Time
@@ -393,6 +395,8 @@ type view struct {
 	Tampered bool             `json:"tampered,omitempty"`
 	// Brine is set for the copy of a session's app.
 	Brine *linkView `json:"brine,omitempty"`
+	// Screens say how each frame is shown (screens.go).
+	Screens []screen `json:"screens"`
 }
 
 // linkView is what the page shows about where a project came from.
@@ -455,6 +459,7 @@ func (s *Server) viewOf(r *http.Request, p state.Project) (view, error) {
 		}
 		l.mu.Unlock()
 	}
+	v.Screens = s.screensOf(p)
 	return v, nil
 }
 

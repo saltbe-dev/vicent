@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"io"
@@ -582,4 +583,199 @@ func TestBridgeRefuses(t *testing.T) {
 		}
 	}
 	left("a bad request")
+}
+
+// stillsZip is the part "stills": one PNG per name.
+func stillsZip(t *testing.T, files map[string][]byte) string {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, b := range files {
+		w, _ := zw.Create(name)
+		_, _ = w.Write(b)
+	}
+	_ = zw.Close()
+	f := filepath.Join(t.TempDir(), "stills.zip")
+	if err := os.WriteFile(f, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// sendWith posts a copy with more parts after the bundle.
+func (e *embedded) sendWith(meta map[string]any, bundle string, more map[string]string) (int, opened) {
+	e.t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	mp, _ := mw.CreateFormField("meta")
+	_ = json.NewEncoder(mp).Encode(meta)
+	for name, file := range map[string]string{"bundle": bundle} {
+		p, _ := mw.CreateFormFile(name, name)
+		b, _ := os.ReadFile(file)
+		_, _ = p.Write(b)
+	}
+	for name, file := range more {
+		p, _ := mw.CreateFormFile(name, name)
+		b, _ := os.ReadFile(file)
+		_, _ = p.Write(b)
+	}
+	_ = mw.Close()
+	resp, body := e.bridge("POST", "/api/brine/projects", &buf, mw.FormDataContentType())
+	var o opened
+	if err := json.Unmarshal(body, &o); err != nil {
+		e.t.Fatalf("open: %d %s", resp.StatusCode, body)
+	}
+	return resp.StatusCode, o
+}
+
+type screenState struct {
+	ID, Name, Path, View, Reason, Trouble string
+	Still                                 bool
+	Samples                               []string
+}
+
+func (e *embedded) screens(id string) map[string]screenState {
+	e.t.Helper()
+	var st struct {
+		Frames []screenState `json:"frames"`
+	}
+	if code := e.bridgeJSON("GET", "/api/brine/projects/"+id, nil, &st); code != 200 {
+		e.t.Fatalf("state: %d", code)
+	}
+	out := map[string]screenState{}
+	for _, f := range st.Frames {
+		out[f.ID] = f
+	}
+	return out
+}
+
+// A screen always opens: with the session's picture of it while the app
+// is not up here, and when its page comes up broken.
+func TestBridgeStills(t *testing.T) {
+	needNPM(t)
+	e := startEmbedded(t)
+	// An app whose packages cannot be installed: it never starts here.
+	s := newSession(t, map[string]string{
+		"package.json": `{"name":"app","private":true,"scripts":{"dev":"exec \"$FAKEDEV\""},"dependencies":{"vicent-no-such-package-xyz":"file:./nowhere.tgz"}}` + "\n",
+	})
+	base, bundle := s.snapshot()
+	png := append([]byte("\x89PNG\r\n\x1a\n"), []byte("a picture")...)
+	stills := stillsZip(t, map[string][]byte{
+		"0.png":        png,
+		"login.png":    append(png, '2'),
+		"2.png":        []byte("<html>not a picture</html>"),
+		"../../up.png": png,
+	})
+	meta := map[string]any{"link": "still:/", "name": "Stills", "base": base, "paths": []string{"/", "/login", "/cart", "/none"}}
+	code, o := e.sendWith(meta, bundle, map[string]string{"stills": stills})
+	if code != http.StatusCreated {
+		t.Fatalf("open: %d %+v", code, o)
+	}
+	sc := e.screens(o.ID)
+	if !sc["home"].Still || !sc["login"].Still || sc["cart"].Still || sc["none"].Still {
+		t.Fatalf("which screens have a picture: %+v", sc)
+	}
+	// The page gets the picture, and only where there is one.
+	resp, body := e.req("GET", e.ui, "/api/projects/"+o.ID+"/frames/login/still", nil, nil)
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/png" || body != string(png)+"2" {
+		t.Errorf("the still of /login: %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	if resp, _ := e.req("GET", e.ui, "/api/projects/"+o.ID+"/frames/cart/still", nil, nil); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("a still that is not a picture: %d", resp.StatusCode)
+	}
+	if _, err := os.Stat(filepath.Join(e.data, "up.png")); err == nil {
+		t.Error("a picture was written out of its folder")
+	}
+	// The app fails to install: every screen with a picture shows it, with why.
+	for i := 0; ; i++ {
+		sc = e.screens(o.ID)
+		if sc["home"].Trouble == "build" {
+			break
+		}
+		if i > 1200 {
+			t.Fatalf("the install did not fail: %+v\n%s", sc, e.logs.String())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if sc["home"].View != "still" || !strings.Contains(sc["home"].Reason, "did not start") {
+		t.Errorf("a screen of an app that did not start: %+v", sc["home"])
+	}
+	if sc["cart"].View == "still" || sc["cart"].Reason == "" {
+		t.Errorf("a screen with no picture says why, and does not claim one: %+v", sc["cart"])
+	}
+	// Nothing of this is in the project: it has no changes to send.
+	if st := e.state(o.ID); st.Unsent.Files != 0 {
+		t.Errorf("unsent: %+v", st.Unsent)
+	}
+}
+
+// What the watch in a frame's page says decides how the frame is shown.
+func TestBridgeScreenHealth(t *testing.T) {
+	needNPM(t)
+	e := startEmbedded(t)
+	s := newSession(t, map[string]string{"package.json": fakeApp})
+	base, bundle := s.snapshot()
+	png := append([]byte("\x89PNG\r\n\x1a\n"), []byte("a picture")...)
+	code, o := e.sendWith(map[string]any{"link": "health:/", "name": "Health", "base": base, "paths": []string{"/", "/account"}},
+		bundle, map[string]string{"stills": stillsZip(t, map[string][]byte{"0.png": png, "1.png": png})})
+	if code != http.StatusCreated {
+		t.Fatalf("open: %d %+v", code, o)
+	}
+	e.waitRunning(o.ID)
+	if sc := e.screens(o.ID); sc["home"].View != "live" || sc["account"].View != "live" {
+		t.Fatalf("a running app's screens: %+v", sc)
+	}
+	report := func(frame string, rep map[string]any) screenState {
+		t.Helper()
+		var out struct {
+			Screen screenState `json:"screen"`
+		}
+		if code := e.json("POST", "/api/projects/"+o.ID+"/frames/"+frame+"/health", rep, &out); code != 200 {
+			t.Fatalf("health: %d", code)
+		}
+		return out.Screen
+	}
+	for name, c := range map[string]struct {
+		rep     map[string]any
+		view    string
+		trouble string
+		says    string
+	}{
+		"fine":            {map[string]any{"first": "/", "path": "/", "state": "complete"}, "live", "", ""},
+		"a build error":   {map[string]any{"first": "/", "path": "/", "overlay": "Failed to resolve import \"./missing\"\n  at src/App.tsx"}, "still", "build", "Failed to resolve import"},
+		"an error page":   {map[string]any{"first": "/", "path": "/", "page": "Internal Server Error"}, "still", "page", "Internal Server Error"},
+		"an empty page":   {map[string]any{"first": "/", "path": "/", "blank": true}, "still", "blank", "empty"},
+		"sent to sign in": {map[string]any{"first": "/", "path": "/login?next=%2F"}, "still", "sign-in", "sign in"},
+		"data refused":    {map[string]any{"first": "/", "path": "/", "failed": []map[string]any{{"method": "GET", "url": "/api/me", "status": 401}}}, "still", "sign-in", "sign in"},
+		"data failed":     {map[string]any{"first": "/", "path": "/", "failed": []map[string]any{{"method": "GET", "url": "/api/products?…", "status": 500}}}, "still", "requests", "GET /api/products?… (500)"},
+		"sample data":     {map[string]any{"first": "/", "path": "/", "samples": []string{"GET /api/products"}}, "sample", "", "GET /api/products"},
+	} {
+		got := report("home", c.rep)
+		if got.View != c.view || got.Trouble != c.trouble || !strings.Contains(got.Reason, c.says) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	// What a page says is data: it is cut and cleaned, never shown as it came.
+	got := report("home", map[string]any{"first": "/", "path": "/", "overlay": strings.Repeat("x", 5000) + "‮<script>", "failed": []map[string]any{{"method": "GET /etc", "url": "/a", "status": 500}}})
+	if len(got.Reason) > 400 || strings.Contains(got.Reason, "‮") {
+		t.Errorf("a long, odd report: %q", got.Reason)
+	}
+	// The other frame is its own.
+	if sc := e.screens(o.ID); sc["account"].View != "live" {
+		t.Errorf("the other frame: %+v", sc["account"])
+	}
+}
+
+func (e *embedded) waitRunning(id string) {
+	e.t.Helper()
+	for i := 0; ; i++ {
+		st := e.state(id)
+		if st.Dev.State == "running" {
+			return
+		}
+		if st.Dev.State == "failed" || i > 1200 {
+			e.t.Fatalf("the app did not start: %+v\n%s", st.Dev, e.logs.String())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }

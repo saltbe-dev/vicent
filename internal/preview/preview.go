@@ -39,7 +39,15 @@ const PickPath = "/__vicent/pick.js"
 //go:embed pick.js
 var pickJS []byte
 
-const pickTag = `<script src="` + PickPath + `"></script>`
+// WatchPath serves the watch: what tells Vicent that a screen did not come
+// up as a screen.
+const WatchPath = "/__vicent/watch.js"
+
+//go:embed watch.js
+var watchJS []byte
+
+// The watch goes first: it must see the page's own first requests.
+const pickTag = `<script src="` + WatchPath + `"></script><script src="` + PickPath + `"></script>`
 
 // maxInject is the largest page the selector is put into.
 const maxInject = 8 << 20
@@ -95,7 +103,11 @@ func (p *Preview) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == PickPath {
-		servePick(w, r)
+		serveScript(w, r, pickJS)
+		return
+	}
+	if r.URL.Path == WatchPath {
+		serveScript(w, r, watchJS)
 		return
 	}
 	if p.shared && r.URL.Path == GuardPath {
@@ -144,7 +156,7 @@ func (p *Preview) visit(r *http.Request) visit {
 	return p.sharedVisit(r)
 }
 
-func servePick(w http.ResponseWriter, r *http.Request) {
+func serveScript(w http.ResponseWriter, r *http.Request, js []byte) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -154,7 +166,7 @@ func servePick(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", "no-cache")
 	h.Set("X-Content-Type-Options", "nosniff")
 	if r.Method == http.MethodGet {
-		_, _ = w.Write(pickJS)
+		_, _ = w.Write(js)
 	}
 }
 

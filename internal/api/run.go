@@ -255,6 +255,10 @@ func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run,
 		}
 		s.Hub.Publish(events.Event{Type: "run", Project: p.ID, Data: data})
 		s.Hub.Publish(events.Event{Type: "history", Project: p.ID})
+		// The code changed: what was known about the screens may not hold.
+		if st := l.dev.Status(); st.State == "running" {
+			go s.probe(p, l, st.Port)
+		}
 	}
 	unlock := lockProject(p.ID)
 	// Changes made outside Vicent (an editor) become their own step first,

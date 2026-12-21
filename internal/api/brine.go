@@ -115,6 +115,9 @@ type bridgeMeta struct {
 	Paths   []string `json:"paths"`
 	Missing []string `json:"missing"`
 	Replace bool     `json:"replace"`
+	// Stills names, per path, the picture of that screen in the part
+	// "stills", when the zip's own names do not say.
+	Stills map[string]string `json:"stills"`
 }
 
 var (
@@ -200,59 +203,98 @@ func (m *bridgeMeta) clean() error {
 	return nil
 }
 
-// readBridge reads the two parts of what a session sends: "meta", then
-// "bundle" into a file of Vicent's own. The caller removes the file.
-func (s *Server) readBridge(w http.ResponseWriter, r *http.Request) (bridgeMeta, string, error) {
-	var m bridgeMeta
+// sent is what a session sent, in files of Vicent's own. The caller
+// removes them.
+type sent struct {
+	meta   bridgeMeta
+	bundle string
+	stills string
+}
+
+func (x sent) remove() {
+	for _, f := range []string{x.bundle, x.stills} {
+		if f != "" {
+			os.Remove(f)
+		}
+	}
+}
+
+// readBridge reads the parts of what a session sends: "meta" first, then
+// "bundle" and, when the session has pictures of its screens, "stills" (a
+// zip), in either order.
+func (s *Server) readBridge(w http.ResponseWriter, r *http.Request) (sent, error) {
+	var x sent
 	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if mt != "multipart/form-data" {
-		return m, "", errors.New("send two parts: meta (JSON), then bundle")
+		return x, errors.New("send the parts meta (JSON), then bundle")
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, MaxBundle+maxMeta+4096)
+	r.Body = http.MaxBytesReader(w, r.Body, MaxBundle+MaxStills+maxMeta+8192)
 	mr, err := r.MultipartReader()
 	if err != nil {
-		return m, "", err
+		return x, err
 	}
 	part, err := mr.NextPart()
 	if err != nil || part.FormName() != "meta" {
-		return m, "", errors.New("the first part must be meta")
+		return x, errors.New("the first part must be meta")
 	}
 	b, err := io.ReadAll(io.LimitReader(part, maxMeta+1))
 	if err != nil || len(b) > maxMeta {
-		return m, "", errors.New("meta is too large")
+		return x, errors.New("meta is too large")
 	}
-	if err := json.Unmarshal(b, &m); err != nil {
-		return m, "", errors.New("meta is not JSON: " + err.Error())
+	if err := json.Unmarshal(b, &x.meta); err != nil {
+		return x, errors.New("meta is not JSON: " + err.Error())
 	}
-	if err := m.clean(); err != nil {
-		return m, "", err
-	}
-	part, err = mr.NextPart()
-	if err != nil || part.FormName() != "bundle" {
-		return m, "", errors.New("the second part must be bundle")
+	if err := x.meta.clean(); err != nil {
+		return x, err
 	}
 	tmp := filepath.Join(filepath.Dir(s.Home), "incoming")
 	if err := os.MkdirAll(tmp, 0o700); err != nil {
-		return m, "", err
+		return x, err
 	}
-	f, err := os.CreateTemp(tmp, "bundle-*")
-	if err != nil {
-		return m, "", err
+	save := func(part io.Reader, pattern string, max int64) (string, error) {
+		f, err := os.CreateTemp(tmp, pattern)
+		if err != nil {
+			return "", err
+		}
+		n, err := io.Copy(f, io.LimitReader(part, max+1))
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		var tooBig *http.MaxBytesError
+		if n > max || errors.As(err, &tooBig) {
+			os.Remove(f.Name())
+			return "", errTooBig
+		}
+		if err != nil {
+			os.Remove(f.Name())
+			return "", err
+		}
+		return f.Name(), nil
 	}
-	n, err := io.Copy(f, io.LimitReader(part, MaxBundle+1))
-	if cerr := f.Close(); err == nil {
-		err = cerr
+	for {
+		part, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return x, err
+		}
+		switch name := part.FormName(); {
+		case name == "bundle" && x.bundle == "":
+			if x.bundle, err = save(part, "bundle-*", MaxBundle); err != nil {
+				return x, err
+			}
+		case name == "stills" && x.stills == "":
+			// Pictures that are too large are left out; the copy still opens.
+			if x.stills, err = save(part, "stills-*", MaxStills); err != nil && !errors.Is(err, errTooBig) {
+				return x, err
+			}
+		}
 	}
-	var tooBig *http.MaxBytesError
-	if n > MaxBundle || errors.As(err, &tooBig) {
-		os.Remove(f.Name())
-		return m, "", errTooBig
+	if x.bundle == "" {
+		return x, errors.New("the part bundle is missing")
 	}
-	if err != nil {
-		os.Remove(f.Name())
-		return m, "", err
-	}
-	return m, f.Name(), nil
+	return x, nil
 }
 
 var errTooBig = errors.New("this project is too large for Vicent to open")
@@ -269,10 +311,9 @@ func sizeWords(n int64) string {
 // project with changes not yet sent is left as it is (409) unless the
 // person agreed to replace them.
 func (s *Server) bridgeOpen(w http.ResponseWriter, r *http.Request) {
-	m, bundle, err := s.readBridge(w, r)
-	if bundle != "" {
-		defer os.Remove(bundle)
-	}
+	x, err := s.readBridge(w, r)
+	defer x.remove()
+	m, bundle := x.meta, x.bundle
 	switch {
 	case errors.Is(err, errTooBig):
 		coded(w, http.StatusRequestEntityTooLarge, "too-large", "This project is too large for Vicent to open: its history and files are more than "+sizeWords(MaxBundle)+".")
@@ -285,7 +326,10 @@ func (s *Server) bridgeOpen(w http.ResponseWriter, r *http.Request) {
 	defer unlock()
 	ctx := r.Context()
 	if p, ok := s.Store.ByLink(m.Link); ok {
-		s.bridgeUpdate(ctx, w, p, m, bundle)
+		if s.bridgeUpdate(ctx, w, p, m, bundle) {
+			s.takeStills(p, x)
+			s.finishUpdate(w, p)
+		}
 		return
 	}
 	root := freeDir(s.Home, m.Name)
@@ -295,6 +339,7 @@ func (s *Server) bridgeOpen(w http.ResponseWriter, r *http.Request) {
 		bridgeFail(w, err)
 		return
 	}
+	s.takeStills(p, x)
 	s.Hub.Publish(events.Event{Type: "projects"})
 	s.warm(p)
 	writeJSON(w, http.StatusCreated, map[string]string{"id": p.ID, "path": "/p/" + p.ID})
@@ -394,16 +439,26 @@ func (s *Server) bridgeNew(ctx context.Context, root string, m bridgeMeta, bundl
 	return p, nil
 }
 
+// takeStills keeps the pictures of the screens that came with a copy.
+func (s *Server) takeStills(p state.Project, x sent) {
+	if x.stills == "" {
+		return
+	}
+	if _, err := s.keepStills(p.ID, x.stills, x.meta.Paths, x.meta.Stills); err != nil && s.Log != nil {
+		s.Log.Info("the pictures of the screens were not kept", "project", p.ID, "reason", err.Error())
+	}
+}
+
 // bridgeUpdate brings the project a session already has to the session's
-// code as it is now.
-func (s *Server) bridgeUpdate(ctx context.Context, w http.ResponseWriter, p state.Project, m bridgeMeta, bundle string) {
+// code as it is now. It reports whether it did; when not, it has answered.
+func (s *Server) bridgeUpdate(ctx context.Context, w http.ResponseWriter, p state.Project, m bridgeMeta, bundle string) bool {
 	if s.running(p.ID) {
 		bridgeFail(w, errBusy)
-		return
+		return false
 	}
 	if err := gitOK(p); err != nil {
 		s.fail(w, err)
-		return
+		return false
 	}
 	unlock := lockProject(p.ID)
 	defer unlock()
@@ -411,31 +466,31 @@ func (s *Server) bridgeUpdate(ctx context.Context, w http.ResponseWriter, p stat
 	un, err := gitx.Since(ctx, root, p.Brine.Base)
 	if err != nil {
 		bridgeFail(w, err)
-		return
+		return false
 	}
 	if un.Files > 0 && !m.Replace {
 		coded(w, http.StatusConflict, "unsent", "This app is open in Vicent with changes that were not sent to the session yet.",
 			map[string]any{"id": p.ID, "path": "/p/" + p.ID, "files": un.Files, "names": un.Names})
-		return
+		return false
 	}
 	if err := take(ctx, root, bundle, m.Base); err != nil {
 		bridgeFail(w, err)
-		return
+		return false
 	}
 	if _, err := appDir(ctx, root, m); err != nil {
 		bridgeFail(w, err)
-		return
+		return false
 	}
 	// What is dropped is not lost: it is committed and kept under a name
 	// of Vicent's own, where a person who knows git can find it.
 	if _, err := gitx.Commit(ctx, root, "Changes made outside Vicent", ""); err != nil {
 		bridgeFail(w, err)
-		return
+		return false
 	}
 	old, err := gitx.Head(ctx, root)
 	if err != nil {
 		bridgeFail(w, err)
-		return
+		return false
 	}
 	if un.Files > 0 {
 		_ = gitx.Keep(ctx, root, old)
@@ -461,7 +516,7 @@ func (s *Server) bridgeUpdate(ctx context.Context, w http.ResponseWriter, p stat
 			l.dev.Start()
 		}
 		bridgeFail(w, err)
-		return
+		return false
 	}
 	if !hadConfig {
 		if cfg, err := project.Load(p.Dir); err == nil {
@@ -486,6 +541,12 @@ func (s *Server) bridgeUpdate(ctx context.Context, w http.ResponseWriter, p stat
 	if l != nil {
 		l.dev.Start()
 	}
+	return true
+}
+
+// finishUpdate tells the page and Brine that a project has the session's
+// code now.
+func (s *Server) finishUpdate(w http.ResponseWriter, p state.Project) {
 	s.Hub.Publish(events.Event{Type: "projects"})
 	s.Hub.Publish(events.Event{Type: "history", Project: p.ID})
 	s.Hub.Publish(events.Event{Type: "brine", Project: p.ID})
@@ -542,16 +603,18 @@ func addScreen(cfg *project.Config, name, route string) bool {
 
 // bridgeView is what Brine's server reads about a project.
 type bridgeView struct {
-	ID      string       `json:"id"`
-	Link    string       `json:"link"`
-	Session string       `json:"session"`
-	Base    string       `json:"base"`
-	Head    string       `json:"head"`
-	Busy    bool         `json:"busy"`
-	Dev     bridgeDev    `json:"dev"`
-	Unsent  gitx.Unsent  `json:"unsent"`
-	Frames  []screenView `json:"frames"`
-	Run     *lastRun     `json:"run"`
+	ID      string      `json:"id"`
+	Link    string      `json:"link"`
+	Session string      `json:"session"`
+	Base    string      `json:"base"`
+	Head    string      `json:"head"`
+	Busy    bool        `json:"busy"`
+	Dev     bridgeDev   `json:"dev"`
+	Unsent  gitx.Unsent `json:"unsent"`
+	Frames  []screen    `json:"frames"`
+	Run     *lastRun    `json:"run"`
+	// Open: the project has the frames' port now (one project at a time).
+	Open bool `json:"open"`
 }
 
 type bridgeDev struct {
@@ -585,7 +648,7 @@ func (s *Server) bridgeStatus(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	v := bridgeView{ID: p.ID, Link: p.Brine.Link, Session: p.Brine.Session, Base: p.Brine.Base, Frames: []screenView{},
+	v := bridgeView{ID: p.ID, Link: p.Brine.Link, Session: p.Brine.Session, Base: p.Brine.Base, Frames: s.screensOf(p),
 		Dev: bridgeDev{State: devserver.StateStopped}, Unsent: gitx.Unsent{Names: []string{}}}
 	if gitOK(p) == nil {
 		v.Head, _ = gitx.Head(r.Context(), p.Repo())
@@ -593,12 +656,8 @@ func (s *Server) bridgeStatus(w http.ResponseWriter, r *http.Request) {
 			v.Unsent = un
 		}
 	}
-	if cfg, err := project.Load(p.Dir); err == nil {
-		for _, f := range cfg.Frames {
-			v.Frames = append(v.Frames, screenView{ID: f.ID, Name: f.Name, Path: f.Path})
-		}
-	}
 	if l := s.liveOf(p.ID); l != nil {
+		v.Open = true
 		st := l.dev.Status()
 		v.Dev.State = st.State
 		l.mu.Lock()
