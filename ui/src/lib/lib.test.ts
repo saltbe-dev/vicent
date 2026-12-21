@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { ask, dialogKey, listen, tabWraps, type Asked } from "./ask";
 import { captionAt, captionStyle, clock, cropBox, cutAt, defaultExportDir, editedLength, exportLabel, kept, outTime, skipTo, waveform, withCut, withRestored, type VideoExport } from "./video";
 import { shortPath } from "./paths";
+import { starters } from "./starters";
 import { fit, fitPad, inside, openArea, pinch, visible, zoomAt, zoomIn } from "./canvas";
 import { actionOf, lastUndoable } from "./history";
 import { describe as describeEl, fileLine, foldPath, nameParts, pickBody, pickStep, placePanel, readPick, sourceOf } from "./pick";
@@ -403,6 +404,23 @@ describe("a window keeps the focus", () => {
     expect(tabWraps(-1, 3, false)).toBe(0);
     expect(tabWraps(-1, 3, true)).toBe(2);
     expect(tabWraps(-1, 0, false)).toBeNull();
+  });
+});
+
+describe("first requests in an empty chat", () => {
+  it("offers a new project things to make", () => {
+    expect(starters([{ name: "Home" }], 1)[0]).toMatch(/^Make this a to-do app/);
+  });
+  it("offers a project with screens changes to them, by name", () => {
+    const s = starters([{ name: "Home" }, { name: "Carrinho" }, { name: "Checkout" }], 7);
+    expect(s).toHaveLength(3);
+    expect(s.join(" ")).not.toMatch(/to-do app/);
+    expect(s[0]).toContain("“Home”");
+    expect(s[1]).toContain("“Checkout”");
+    expect(s[2]).toContain("after “Checkout”");
+  });
+  it("counts one screen that was changed as a project with screens", () => {
+    expect(starters([{ name: "Home" }], 4)[0]).toContain("“Home”");
   });
 });
 

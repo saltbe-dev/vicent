@@ -4,6 +4,7 @@ import { ArrowLeft, Download, Frame as FrameIcon, History as HistoryIcon, Messag
 import { api, listen, type DevStatus, type Frame, type HistoryEntry, type Message, type ProjectView as PV, type RunInfo, type Token, type Component } from "../lib/api";
 import { pickBody, pickCommand, pickStep, readPick, type Box, type PickCommand, type PickMessage, type PickRect, type PickStep } from "../lib/pick";
 import { lastUndoable } from "../lib/history";
+import { starters } from "../lib/starters";
 import { go } from "../App";
 import { Canvas } from "./Canvas";
 import { Chat } from "./Chat";
@@ -16,9 +17,6 @@ import { Modal } from "./Modal";
 
 /** What is picked in a frame, and where it is in that frame's page. */
 export type Pick = { frame: string; msg: Extract<PickMessage, { kind: "select" | "move" }>; rect: PickRect };
-
-/** First requests to start from: the person can change the words before sending. */
-const STARTERS = ["Make this a to-do app with three screens: list, new task, settings", "Give it a calm dark look with one accent color", "Add a sign-in screen as a new frame"];
 
 /** The keys of a project, as a person reads them (? shows them). */
 const KEYS: [string, string][] = [
@@ -462,7 +460,7 @@ export function ProjectView({ id }: { id: string }) {
             <Chat
               messages={messages}
               run={run}
-              starters={STARTERS}
+              starters={starters(frames, history.length)}
               onSelect={
                 ready
                   ? () => {
