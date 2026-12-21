@@ -26,7 +26,7 @@ type Peer struct {
 	listening []tunnel.Port
 	told      chan struct{}
 	allowed   map[int]bool
-	streams   map[uint32]chan []byte
+	streams   map[uint32]*tunnel.Flow
 	// Opened counts the streams Vicent asked for.
 	opened int
 	done   chan struct{}
@@ -38,7 +38,7 @@ func Open(address string, header http.Header, dial func(port int) (net.Conn, err
 	if err != nil {
 		return nil, err
 	}
-	p := &Peer{Dial: dial, conn: c, told: make(chan struct{}, 16), allowed: map[int]bool{}, streams: map[uint32]chan []byte{}, done: make(chan struct{})}
+	p := &Peer{Dial: dial, conn: c, told: make(chan struct{}, 16), allowed: map[int]bool{}, streams: map[uint32]*tunnel.Flow{}, done: make(chan struct{})}
 	go p.serve()
 	return p, nil
 }
@@ -85,9 +85,9 @@ func (p *Peer) text(v any) {
 func (p *Peer) serve() {
 	defer func() {
 		p.mu.Lock()
-		for id, in := range p.streams {
+		for id, f := range p.streams {
 			delete(p.streams, id)
-			close(in)
+			f.Close()
 		}
 		p.mu.Unlock()
 		close(p.done)
@@ -103,36 +103,37 @@ func (p *Peer) serve() {
 			}
 			id := binary.BigEndian.Uint32(data[1:])
 			p.mu.Lock()
-			in := p.streams[id]
+			f := p.streams[id]
 			p.mu.Unlock()
 			switch data[0] {
 			case tunnel.KindOpen:
 				p.mu.Lock()
 				p.opened++
-				ok := in == nil && len(data) == 7 && len(p.streams) < tunnel.MaxStreams && p.allowed[int(binary.BigEndian.Uint16(data[5:]))]
+				ok := f == nil && len(data) == 7 && len(p.streams) < tunnel.MaxStreams && p.allowed[int(binary.BigEndian.Uint16(data[5:]))]
 				if ok {
-					in = make(chan []byte, 1024)
-					p.streams[id] = in
+					f = tunnel.NewFlow()
+					p.streams[id] = f
 				}
 				p.mu.Unlock()
 				if !ok {
 					p.close(id) // refused: closed at once
 					continue
 				}
-				go p.carry(id, int(binary.BigEndian.Uint16(data[5:])), in)
+				go p.carry(id, int(binary.BigEndian.Uint16(data[5:])), f)
 			case tunnel.KindData:
-				if in != nil {
-					select {
-					case in <- data[5:]:
-					default: // a test's peer: it does not hold more than this
-					}
+				if f != nil && !f.Push(data[5:]) {
+					p.forget(id, f)
+					f.Close()
+					p.close(id)
+				}
+			case tunnel.KindWindow:
+				if f != nil && len(data) == 9 {
+					f.Grant(binary.BigEndian.Uint32(data[5:]))
 				}
 			case tunnel.KindClose:
-				if in != nil {
-					p.mu.Lock()
-					delete(p.streams, id)
-					p.mu.Unlock()
-					close(in)
+				if f != nil {
+					p.forget(id, f)
+					f.End()
 				}
 			}
 			continue
@@ -158,30 +159,44 @@ func (p *Peer) close(id uint32) {
 	_ = p.conn.Write(ws.Binary, b[:])
 }
 
-// carry dials the port for a stream (a port of the list, and no other) and
-// passes what comes, both ways. What Vicent sent while it dialed waits in in.
-func (p *Peer) carry(id uint32, port int, in chan []byte) {
-	gone := func() bool { // Vicent closed it, or the tunnel ended
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		if p.streams[id] != in {
-			return true
-		}
-		delete(p.streams, id)
+// forget takes a stream off the list; false when it was not on it.
+func (p *Peer) forget(id uint32, f *tunnel.Flow) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.streams[id] != f {
 		return false
 	}
+	delete(p.streams, id)
+	return true
+}
+
+// carry dials the port for a stream (a port of the list, and no other) and
+// passes what comes, both ways, within the windows. What Vicent sent while
+// it dialed waits in the flow.
+func (p *Peer) carry(id uint32, port int, f *tunnel.Flow) {
 	c, err := p.Dial(port)
 	if err != nil {
-		if !gone() {
+		if p.forget(id, f) {
+			f.Close()
 			p.close(id)
 		}
 		return
 	}
 	defer c.Close()
 	go func() {
-		for b := range in {
+		for {
+			b, ok := f.Pop()
+			if !ok {
+				break
+			}
 			if _, err := c.Write(b); err != nil {
 				break
+			}
+			if g := f.Wrote(len(b)); g > 0 {
+				var w [9]byte
+				tunnel.Frame(w[:], tunnel.KindWindow, id)
+				binary.BigEndian.PutUint32(w[5:], g)
+				_ = p.conn.Write(ws.Binary, w[:])
 			}
 		}
 		c.Close() // Vicent closed the stream
@@ -189,12 +204,20 @@ func (p *Peer) carry(id uint32, port int, in chan []byte) {
 	buf := make([]byte, 5+32<<10)
 	tunnel.Frame(buf, tunnel.KindData, id)
 	for {
-		n, err := c.Read(buf[5:])
-		if n > 0 && p.conn.Write(ws.Binary, buf[:5+n]) != nil {
+		room := f.Credit()
+		if room == 0 {
 			return
 		}
+		n, err := c.Read(buf[5 : 5+min(room, 32<<10)])
+		if n > 0 {
+			f.Spend(n)
+			if p.conn.Write(ws.Binary, buf[:5+n]) != nil {
+				return
+			}
+		}
 		if err != nil {
-			if !gone() {
+			if p.forget(id, f) {
+				f.Close()
 				p.close(id)
 			}
 			return

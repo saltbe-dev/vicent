@@ -19,6 +19,12 @@
 //	  1 open   Vicent -> Brine   the port, 2 bytes big-endian. No answer: data may follow at once
 //	  2 data   both ways         1 to 32768 bytes
 //	  3 close  either side       empty. For a stream nobody knows, ignored
+//	  4 window both ways         4 bytes big-endian: how many more bytes of data the sender takes
+//
+// Each side may send 256 KiB of data on a new stream, and after that only
+// what the other granted with 4; data beyond it closes the stream. A side
+// grants as it hands bytes to its own connection, so a slow reader slows
+// the sender down, and one stream never holds up the others.
 //
 // Vicent numbers the streams. Brine refuses one (a port not of the list,
 // the 65th stream, nothing answering) by closing it at once. There is no
@@ -76,10 +82,11 @@ type control struct {
 
 // The kinds of binary message.
 const (
-	KindOpen  = 1
-	KindData  = 2
-	KindClose = 3
-	head      = 5 // kind, stream
+	KindOpen   = 1
+	KindData   = 2
+	KindClose  = 3
+	KindWindow = 4
+	head       = 5 // kind, stream
 )
 
 // Frame writes the start of a binary message into b (at least 5 bytes).
@@ -110,6 +117,7 @@ type Tunnel struct {
 type stream struct {
 	id   uint32
 	c    net.Conn
+	flow *Flow
 	last time.Time
 	mu   sync.Mutex
 	done bool
@@ -181,12 +189,16 @@ func (t *Tunnel) Serve() error {
 					return errors.New("tunnel: a message larger than the wire allows")
 				}
 				st.touch()
-				_ = st.c.SetWriteDeadline(time.Now().Add(30 * time.Second))
-				if _, err := st.c.Write(data[head:]); err != nil {
-					t.drop(st, true)
+				// Queued for the stream's own writer: this reader waits for no stream.
+				if !st.flow.Push(data[head:]) {
+					t.drop(st, true) // more than it was granted
+				}
+			case KindWindow:
+				if len(data) == head+4 {
+					st.flow.Grant(binary.BigEndian.Uint32(data[head:]))
 				}
 			case KindClose:
-				t.drop(st, false)
+				t.end(st)
 			}
 			continue
 		}
@@ -232,6 +244,49 @@ func (t *Tunnel) stream(id uint32) *stream {
 	return t.streams[id]
 }
 
+// end is Brine closing a stream: what it sent before is still written to
+// the connection here, which is then closed (drain).
+func (t *Tunnel) end(st *stream) {
+	st.mu.Lock()
+	was := st.done
+	st.done = true
+	st.mu.Unlock()
+	if was {
+		return
+	}
+	t.mu.Lock()
+	delete(t.streams, st.id)
+	t.mu.Unlock()
+	st.flow.End()
+}
+
+// drain writes what came for a stream to its connection, at the
+// connection's pace, and grants Brine more as it goes.
+func (t *Tunnel) drain(st *stream) {
+	for {
+		b, ok := st.flow.Pop()
+		if !ok {
+			break
+		}
+		_ = st.c.SetWriteDeadline(time.Now().Add(Idle))
+		if _, err := st.c.Write(b); err != nil {
+			t.drop(st, true)
+			return
+		}
+		st.touch()
+		if g := st.flow.Wrote(len(b)); g > 0 {
+			var w [head + 4]byte
+			Frame(w[:], KindWindow, st.id)
+			binary.BigEndian.PutUint32(w[head:], g)
+			if t.conn.Write(ws.Binary, w[:]) != nil {
+				t.drop(st, false)
+				return
+			}
+		}
+	}
+	st.c.Close()
+}
+
 // drop ends a stream; tell: Brine does not know yet.
 func (t *Tunnel) drop(st *stream, tell bool) {
 	st.mu.Lock()
@@ -244,6 +299,7 @@ func (t *Tunnel) drop(st *stream, tell bool) {
 	t.mu.Lock()
 	delete(t.streams, st.id)
 	t.mu.Unlock()
+	st.flow.Close()
 	st.c.Close()
 	if tell {
 		var b [head]byte
@@ -345,7 +401,7 @@ func (t *Tunnel) carry(c net.Conn, port int) {
 	for t.streams[t.next] != nil || t.next == 0 {
 		t.next++
 	}
-	st := &stream{id: t.next, c: c, last: time.Now()}
+	st := &stream{id: t.next, c: c, flow: NewFlow(), last: time.Now()}
 	t.streams[st.id] = st
 	t.mu.Unlock()
 	buf := make([]byte, head+chunk)
@@ -355,10 +411,18 @@ func (t *Tunnel) carry(c net.Conn, port int) {
 		t.drop(st, false)
 		return
 	}
+	go t.drain(st)
 	Frame(buf, KindData, st.id)
 	for {
-		n, err := c.Read(buf[head:])
+		// Only what Brine has room for: the program here waits with it.
+		room := st.flow.Credit()
+		if room == 0 {
+			t.drop(st, true) // over (told already when Brine closed it)
+			return
+		}
+		n, err := c.Read(buf[head : head+min(room, chunk)])
 		if n > 0 {
+			st.flow.Spend(n)
 			st.touch()
 			if t.conn.Write(ws.Binary, buf[:head+n]) != nil {
 				t.drop(st, false)
