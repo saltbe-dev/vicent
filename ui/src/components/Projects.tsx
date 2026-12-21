@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Aperture, Check, Clapperboard, FolderLock, FolderPlus, Images, FolderOpen, LayoutGrid, Plus, Search, Trash2, X } from "lucide-react";
 import { api, type ProjectInfo, type SuggestedFolder } from "../lib/api";
+import { shortPath } from "../lib/paths";
 import { go } from "../App";
 import { Logo } from "./Logo";
 import { Photos } from "./Photos";
@@ -177,7 +178,7 @@ export function Projects() {
                     No project matches “{query}”.
                   </p>
                 ) : (
-                  <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     {shown.map((p) => (
                       <li key={p.id}>
                         <button
@@ -190,8 +191,10 @@ export function Projects() {
                           <span className="grid size-9 place-items-center rounded-xl border border-[var(--line)] bg-[var(--panel-2)]">
                             <FolderOpen className="size-4 text-[var(--t2)]" strokeWidth={1.6} />
                           </span>
-                          <span className="text-[14px] font-semibold">{p.name}</span>
-                          <span className="w-full truncate font-mono text-[11.5px] text-[var(--t3)]">{p.dir}</span>
+                          <span className="w-full text-[14px] font-semibold [overflow-wrap:anywhere]">{p.name}</span>
+                          <span className="w-full truncate font-mono text-[11.5px] text-[var(--t3)]" title={p.dir}>
+                            {shortPath(p.dir)}
+                          </span>
                           {p.allowed ? (
                             <span className="chip">Created {new Date(p.created).toLocaleDateString()}</span>
                           ) : (
@@ -354,7 +357,7 @@ function NewProject(p: { folders: string[]; load: () => void; onFolders?: () => 
       }}
     >
       <form
-        className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end"
+        className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end"
         onSubmit={(e) => {
           e.preventDefault();
           if (!slug) return;

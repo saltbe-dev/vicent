@@ -384,7 +384,7 @@ function Editor(p: { photo: Photo; photos: Photo[]; presets: Preset[]; onBack: (
       )}
 
       {/* On a phone the photo stays in sight while the sliders scroll. */}
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[auto_1fr] lg:items-start">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[auto_1fr] lg:items-start">
         <div className="sticky top-0 z-10 -mx-4 bg-[var(--bg)] px-4 pt-1 pb-2 sm:mx-0 sm:px-0 lg:static lg:col-start-1 lg:row-start-1 lg:p-0">
           <button
             type="button"
@@ -757,7 +757,7 @@ function BatchPanel(p: { photos: Photo[]; presets: Preset[]; selected: string[];
       <p className="mb-3 text-[12.5px] text-[var(--t2)]">
         Writes new JPEGs into a folder you allowed, with each photo’s EXIF. Nothing is ever written over: a name that exists gets “(2)”. You can take a batch back.
       </p>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <fieldset>
           <legend className="label mb-1">Photos</legend>
           <div className="mb-2 flex gap-1">

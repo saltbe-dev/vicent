@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { ask, dialogKey, listen, tabWraps, type Asked } from "./ask";
 import { captionAt, captionStyle, clock, cropBox, cutAt, defaultExportDir, editedLength, exportLabel, kept, outTime, skipTo, waveform, withCut, withRestored, type VideoExport } from "./video";
+import { shortPath } from "./paths";
 import { fit, fitPad, inside, openArea, pinch, visible, zoomAt, zoomIn } from "./canvas";
 import { actionOf, lastUndoable } from "./history";
 import { describe as describeEl, fileLine, foldPath, nameParts, pickBody, pickStep, placePanel, readPick, sourceOf } from "./pick";
@@ -402,6 +403,14 @@ describe("a window keeps the focus", () => {
     expect(tabWraps(-1, 3, false)).toBe(0);
     expect(tabWraps(-1, 3, true)).toBe(2);
     expect(tabWraps(-1, 0, false)).toBeNull();
+  });
+});
+
+describe("a path on a card", () => {
+  it("shows the end of a long path, which tells folders apart", () => {
+    expect(shortPath("/Users/ana/Documents/Clients 2026/Shoe shop/site")).toBe("…/Shoe shop/site");
+    expect(shortPath("/home/ana/Vicent")).toBe("/home/ana/Vicent");
+    expect(shortPath("C:\\Users\\ana\\Documents\\Design\\site")).toBe("…\\Design\\site");
   });
 });
 

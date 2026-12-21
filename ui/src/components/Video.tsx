@@ -517,7 +517,7 @@ export function VideoEditor({ video, onBack }: { video: Video; onBack: () => voi
           </button>
         </p>
       )}
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem] lg:grid-rows-[auto_1fr]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_22rem] lg:grid-rows-[auto_1fr]">
         <section className="min-w-0 space-y-2 lg:col-start-1">
           <div className="sticky top-0 z-10 -mx-4 bg-[var(--bg)] px-4 pt-1 pb-2 sm:static sm:mx-0 sm:px-0 sm:pt-0">
             <div className="relative grid h-[38vh] place-items-center sm:h-[min(56vh,34rem)] overflow-hidden rounded-xl bg-black" onClick={toggle}>
