@@ -40,8 +40,11 @@ type FFmpeg struct {
 	encoder string // the H.264 encoder that worked, once one has
 }
 
+// executable is where Vicent's own executable is (tests point it elsewhere).
+var executable = os.Executable
+
 // Find looks for ffmpeg: VICENT_FFMPEG (its path), then the PATH, then
-// where package managers put it (an app opened from the Finder has a short
+// next to Vicent's own executable, then where package managers put it (an app opened from the Finder has a short
 // PATH). ffprobe is the one next to it.
 func Find() (*FFmpeg, error) {
 	var tries []string
@@ -50,6 +53,15 @@ func Find() (*FFmpeg, error) {
 	} else {
 		if p, err := exec.LookPath("ffmpeg"); err == nil {
 			tries = append(tries, p)
+		}
+		// The one that came with Vicent (the Linux release has it next to
+		// the executable), wherever the PATH points.
+		if exe, err := executable(); err == nil {
+			name := "ffmpeg"
+			if runtime.GOOS == "windows" {
+				name = "ffmpeg.exe"
+			}
+			tries = append(tries, filepath.Join(filepath.Dir(exe), name))
 		}
 		switch runtime.GOOS {
 		case "darwin":
