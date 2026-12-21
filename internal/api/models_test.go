@@ -142,7 +142,7 @@ func TestBrineCLIs(t *testing.T) {
 	resets := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 	body := map[string]any{"clis": []map[string]any{
 		{"id": "claude", "name": "Claude Code", "connected": true, "models": []map[string]any{{"id": "opus", "name": "Opus"}, {"id": "haiku", "name": "Haiku", "cheap": true}}},
-		{"id": "codex", "name": "Codex", "connected": true, "limited": true, "resets_at": resets, "models": []map[string]any{{"id": "gpt-6.2-sol", "name": "GPT-6.2-Sol"}}},
+		{"id": "codex", "name": "Codex", "connected": true, "limited": true, "resets_at": resets.UnixMilli(), "models": []map[string]any{{"id": "gpt-6.2-sol", "name": "GPT-6.2-Sol"}}},
 		{"id": "gemini", "connected": false},
 	}}
 	if code := e.bridgeJSON("PUT", "/api/brine/clis", body, nil); code != 200 {
@@ -151,6 +151,24 @@ func TestBrineCLIs(t *testing.T) {
 	e.json("GET", "/api/models", nil, &m)
 	if !m.CLIs[0].Connected || !m.CLIs[1].Limited || m.CLIs[1].ResetsAt == nil || !m.CLIs[1].ResetsAt.Equal(resets) || m.CLIs[1].Models[0].ID != "gpt-6.2-sol" || m.CLIs[2].Connected || m.CLIs[3].Connected {
 		t.Fatalf("after: %+v", m.CLIs)
+	}
+	// Brine's own body, as it sends it: resets_at 0 (unknown), as unix ms.
+	exact := json.RawMessage(`{"clis":[{"id":"claude","name":"Claude Code","connected":true,"limited":false,"resets_at":0,"models":[{"id":"opus","name":"Opus","cheap":false}]}]}`)
+	if code := e.bridgeJSON("PUT", "/api/brine/clis", exact, nil); code != 200 {
+		t.Fatalf("Brine's body: %d", code)
+	}
+	e.json("GET", "/api/models", nil, &m)
+	if !m.CLIs[0].Connected || m.CLIs[0].ResetsAt != nil || m.CLIs[1].Connected {
+		t.Fatalf("after Brine's body: %+v", m.CLIs)
+	}
+	// An RFC 3339 time, null, and fields Vicent does not know are taken too.
+	other := json.RawMessage(`{"clis":[{"id":"codex","connected":true,"limited":true,"resets_at":"2030-01-02T03:04:05Z","new_field":{"x":1}},{"id":"gemini","connected":true,"resets_at":null}],"extra":true}`)
+	if code := e.bridgeJSON("PUT", "/api/brine/clis", other, nil); code != 200 {
+		t.Fatalf("other forms: %d", code)
+	}
+	e.json("GET", "/api/models", nil, &m)
+	if m.CLIs[1].ResetsAt == nil || m.CLIs[1].ResetsAt.Year() != 2030 || !m.CLIs[2].Connected {
+		t.Fatalf("after other forms: %+v", m.CLIs)
 	}
 	// The page cannot say it: only Brine, through the bridge.
 	if resp, _ := e.req("PUT", e.ui, "/api/brine/clis", body, map[string]string{"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors"}); resp.StatusCode == 200 {

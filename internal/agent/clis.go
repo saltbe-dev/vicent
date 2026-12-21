@@ -288,3 +288,42 @@ func (c *CLIs) codexEnv() []string {
 	}
 	return clienv.For(Codex)
 }
+
+// UnmarshalJSON reads a CLI as Brine sends it, without refusing it for a
+// field of an unexpected kind: resets_at is a Unix time in milliseconds
+// (0 is unknown), and an RFC 3339 time, null or nothing are taken too.
+func (c *CLI) UnmarshalJSON(b []byte) error {
+	var in struct {
+		ID        string          `json:"id"`
+		Name      string          `json:"name"`
+		Connected bool            `json:"connected"`
+		Limited   bool            `json:"limited"`
+		ResetsAt  json.RawMessage `json:"resets_at"`
+		Models    []Model         `json:"models"`
+	}
+	if err := json.Unmarshal(b, &in); err != nil {
+		return err
+	}
+	*c = CLI{ID: in.ID, Name: in.Name, Connected: in.Connected, Limited: in.Limited, Models: in.Models, ResetsAt: Stamp(in.ResetsAt)}
+	return nil
+}
+
+// Stamp reads a time as Brine may send it: Unix milliseconds (0 is
+// unknown), an RFC 3339 string, null or nothing. nil when unknown.
+func Stamp(raw json.RawMessage) *time.Time {
+	var ms float64
+	if json.Unmarshal(raw, &ms) == nil {
+		if ms <= 0 {
+			return nil
+		}
+		t := time.UnixMilli(int64(ms)).UTC()
+		return &t
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil && s != "" {
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			return &t
+		}
+	}
+	return nil
+}

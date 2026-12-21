@@ -174,10 +174,13 @@ CLI (`gemini`) and Antigravity (`agy`). Brine says which are connected:
 ```
 PUT /api/brine/clis
 {"clis":[{"id":"claude","name":"Claude Code","connected":true,"limited":false,
-  "resets_at":"2026-12-21T19:20:00Z","models":[{"id":"opus","name":"Opus"},
+  "resets_at":0,"models":[{"id":"opus","name":"Opus"},
   {"id":"haiku","name":"Haiku","cheap":true}]}, …]}
 ```
 
+- `resets_at` is when a limited CLI comes back, in Unix milliseconds; 0 is unknown. An
+  RFC 3339 string, `null` or no field are taken too, and a field Vicent does not know never
+  refuses the list.
 - `id` is one of the four above; others are ignored. A CLI Brine does not name is not
   connected. `models` may be left out: Vicent then offers what it knows of that CLI. `id` ""
   is the CLI's own default model.
