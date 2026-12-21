@@ -765,6 +765,18 @@ func TestBridgeStills(t *testing.T) {
 	if !e.screens(o.ID)["cart"].Still {
 		t.Error("the frame does not say it has a picture now")
 	}
+	// Brine takes back a picture that became wrong; twice is no error.
+	for i := 0; i < 2; i++ {
+		if resp, _ := e.bridge("DELETE", "/api/brine/projects/"+o.ID+"/frames/cart/still", nil, ""); resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("drop %d: %d", i, resp.StatusCode)
+		}
+	}
+	if e.screens(o.ID)["cart"].Still {
+		t.Error("the frame still says it has a picture")
+	}
+	if c := put("cart", with('c')); c != http.StatusNoContent {
+		t.Fatalf("the still again: %d", c)
+	}
 	// The session's code again, with a picture of "/" only: the pictures of
 	// the frames that stay are kept until new ones come (/none's frame stays
 	// too, though the session no longer names it).

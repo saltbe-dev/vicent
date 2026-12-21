@@ -199,6 +199,34 @@ func (s *Server) bridgeStill(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// bridgeDropStill: DELETE /api/brine/projects/{id}/frames/{fid}/still
+// drops the pictures of a frame's screen (a picture that became wrong).
+// 204 also when there was none.
+func (s *Server) bridgeDropStill(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.linked(w, r)
+	if !ok {
+		return
+	}
+	cfg, err := project.Load(p.Dir)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	i := cfg.Find(r.PathValue("fid"))
+	if i < 0 {
+		s.fail(w, project.ErrNoFrame)
+		return
+	}
+	for _, phone := range []bool{false, true} {
+		if err := os.Remove(s.stillFile(p.ID, cfg.Frames[i].Path, phone)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			s.fail(w, err)
+			return
+		}
+	}
+	s.publishScreens(p)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func readSmall(f *zip.File) []byte {
 	if f == nil || f.UncompressedSize64 > 64<<10 {
 		return nil

@@ -154,6 +154,7 @@ browser never reaches it; Brine's proxy answers 404 to one too). Errors are JSON
 | `POST .../cancel` | stops the request |
 | `GET .../frames/{fid}/shot` | `image/png` of the frame, now |
 | `PUT .../frames/{fid}/still` | body `image/png` (at most 8 MiB): the still of a frame added later (computer's or phone's by the frame's width). 204; 415 not a PNG, 413 too large, 404 no such frame |
+| `DELETE .../frames/{fid}/still` | drops the frame's stills (one that became wrong). 204, also when there was none |
 | `GET .../tunnel` | WebSocket: the session's ports (below) |
 | `POST .../env {vars}`, `DELETE .../env` | the app's settings, lent and taken back (below) |
 | `PUT /api/brine/clis {clis}` | the AI CLIs (below), at start and on every change |

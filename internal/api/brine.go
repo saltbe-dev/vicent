@@ -70,6 +70,7 @@ func (s *Server) bridge() http.Handler {
 	mux.HandleFunc("POST "+BridgePath+"/projects/{id}/cancel", s.cancel)
 	mux.HandleFunc("GET "+BridgePath+"/projects/{id}/frames/{fid}/shot", s.bridgeShot)
 	mux.HandleFunc("PUT "+BridgePath+"/projects/{id}/frames/{fid}/still", s.bridgeStill)
+	mux.HandleFunc("DELETE "+BridgePath+"/projects/{id}/frames/{fid}/still", s.bridgeDropStill)
 	mux.HandleFunc("GET "+BridgePath+"/projects/{id}/tunnel", s.bridgeTunnel)
 	mux.HandleFunc("POST "+BridgePath+"/projects/{id}/env", s.bridgeEnv)
 	mux.HandleFunc("DELETE "+BridgePath+"/projects/{id}/env", s.bridgeEnv)
