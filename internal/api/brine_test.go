@@ -1190,7 +1190,11 @@ func TestBridgeRepair(t *testing.T) {
 func TestBridgeRepairNoClaude(t *testing.T) {
 	needNPM(t)
 	plan := filepath.Join(t.TempDir(), "plan.json")
-	e := startEmbeddedWith(t, "CLAUDE_CONFIG_DIR="+t.TempDir(), "FAKE_REPAIR="+plan, "ANTHROPIC_API_KEY=", "CLAUDE_CODE_OAUTH_TOKEN=")
+	// No Claude at all, whatever the computer running the test has: on a
+	// Mac, an installed claude counts as signed in (its sign-in is in the
+	// Keychain), so its program is not given.
+	e := startEmbeddedWith(t, "CLAUDE_CONFIG_DIR="+t.TempDir(), "HOME="+t.TempDir(), "VICENT_CLAUDE_BIN="+filepath.Join(t.TempDir(), "no-claude"),
+		"FAKE_REPAIR="+plan, "ANTHROPIC_API_KEY=", "CLAUDE_CODE_OAUTH_TOKEN=")
 	s := newSession(t, map[string]string{"package.json": `{"name":"app","private":true,"scripts":{"dev":"FAKE_SIGNIN=1 exec \"$FAKEDEV\""}}` + "\n"})
 	base, bundle := s.snapshot()
 	png := []byte("\x89PNG\r\n\x1a\nthe account")
