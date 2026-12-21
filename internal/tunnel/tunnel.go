@@ -9,17 +9,24 @@
 // Vicent never dials out, and never chooses an address: a stream names a
 // port of the list, and nothing else.
 //
-// The wire, over WebSocket messages:
+// The wire, over WebSocket messages, is the one Brine's side keeps too:
 //
-//	text, JSON:
-//	  Brine  -> Vicent  {"ports":[3000,5432]}            the whole list, each time it changes
-//	  Vicent -> Brine   {"listening":[{"port":3000,"ok":true},{"port":5432,"ok":false,"reason":"…"}]}
-//	  Vicent -> Brine   {"open":7,"port":3000}           a new stream, numbered by Vicent
-//	  Brine  -> Vicent  {"opened":7}                     the port answered
-//	  either            {"end":7}                        no more data this way
-//	  either            {"close":7,"reason":"…"}         the stream is over
-//	binary:
-//	  4 bytes, the stream's number (big-endian), then up to 32 KiB of its data
+//	text, JSON, Brine -> Vicent:
+//	  {"ports":[5432,8000]}    the whole list, at the start and each time it changes
+//	text, JSON, Vicent -> Brine (Brine ignores it; it is there to read in a log):
+//	  {"listening":[{"port":5432,"ok":true},{"port":8000,"ok":false,"reason":"…"}]}
+//	binary: kind (1 byte), stream (4 bytes, big-endian), payload
+//	  1 open   Vicent -> Brine   the port, 2 bytes big-endian. No answer: data may follow at once
+//	  2 data   both ways         1 to 32768 bytes
+//	  3 close  either side       empty. For a stream nobody knows, ignored
+//
+// Vicent numbers the streams. Brine refuses one (a port not of the list,
+// the 65th stream, nothing answering) by closing it at once. There is no
+// half-close: when the program here stops sending, the stream is closed.
+//
+// The WebSocket ends with 1000 from Vicent when the project closed (Brine
+// does not come back), and with another code when something broke (Brine
+// comes back, and sends the ports and the settings again).
 package tunnel
 
 import (
@@ -48,6 +55,9 @@ const (
 var (
 	Idle  = 5 * time.Minute
 	Alive = 90 * time.Second
+	// Linger is how long a stream stays for an answer after the program
+	// here said it has no more to send.
+	Linger = 10 * time.Second
 )
 
 // Port is one port of the session, as it is here.
@@ -62,12 +72,20 @@ type Port struct {
 type control struct {
 	Ports     *[]int `json:"ports,omitempty"`
 	Listening []Port `json:"listening,omitempty"`
-	Open      uint32 `json:"open,omitempty"`
-	Port      int    `json:"port,omitempty"`
-	Opened    uint32 `json:"opened,omitempty"`
-	End       uint32 `json:"end,omitempty"`
-	Close     uint32 `json:"close,omitempty"`
-	Reason    string `json:"reason,omitempty"`
+}
+
+// The kinds of binary message.
+const (
+	KindOpen  = 1
+	KindData  = 2
+	KindClose = 3
+	head      = 5 // kind, stream
+)
+
+// Frame writes the start of a binary message into b (at least 5 bytes).
+func Frame(b []byte, kind byte, id uint32) {
+	b[0] = kind
+	binary.BigEndian.PutUint32(b[1:], id)
 }
 
 // Tunnel is one session's tunnel.
@@ -86,16 +104,22 @@ type Tunnel struct {
 	streams   map[uint32]*stream
 	next      uint32
 	closed    bool
+	broken    bool // it did not end because the project closed
 }
 
 type stream struct {
 	id   uint32
 	c    net.Conn
-	open chan struct{} // closed when Brine says the port answered
-	once sync.Once
 	last time.Time
 	mu   sync.Mutex
 	done bool
+}
+
+// fresh: something passed less than d ago, and the stream is not over.
+func (st *stream) fresh(d time.Duration) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return !st.done && time.Since(st.last) < d
 }
 
 func (st *stream) touch() {
@@ -132,45 +156,43 @@ func (t *Tunnel) Serve() error {
 		_ = t.conn.SetReadDeadline(time.Now().Add(Alive))
 		kind, data, err := t.conn.Read()
 		if err != nil {
+			t.mu.Lock()
+			t.broken = !t.closed
+			t.mu.Unlock()
 			if errors.Is(err, io.EOF) {
 				return nil
 			}
 			return err
 		}
 		if kind == ws.Binary {
-			if len(data) < 4 {
+			if len(data) < head {
 				continue
 			}
-			if st := t.stream(binary.BigEndian.Uint32(data)); st != nil {
-				st.touch()
-				_ = st.c.SetWriteDeadline(time.Now().Add(time.Minute))
-				if _, err := st.c.Write(data[4:]); err != nil {
-					t.drop(st, "the connection here closed", true)
+			st := t.stream(binary.BigEndian.Uint32(data[1:]))
+			if st == nil {
+				continue // a stream that is over: nothing to do
+			}
+			switch data[0] {
+			case KindData:
+				if len(data)-head > chunk {
+					t.mu.Lock()
+					t.broken = true
+					t.mu.Unlock()
+					return errors.New("tunnel: a message larger than the wire allows")
 				}
+				st.touch()
+				_ = st.c.SetWriteDeadline(time.Now().Add(30 * time.Second))
+				if _, err := st.c.Write(data[head:]); err != nil {
+					t.drop(st, true)
+				}
+			case KindClose:
+				t.drop(st, false)
 			}
 			continue
 		}
 		var c control
-		if json.Unmarshal(data, &c) != nil {
-			continue
-		}
-		switch {
-		case c.Ports != nil:
+		if json.Unmarshal(data, &c) == nil && c.Ports != nil {
 			t.listen(*c.Ports)
-		case c.Opened != 0:
-			if st := t.stream(c.Opened); st != nil {
-				st.once.Do(func() { close(st.open) })
-			}
-		case c.End != 0:
-			if st := t.stream(c.End); st != nil {
-				if tc, ok := st.c.(*net.TCPConn); ok {
-					_ = tc.CloseWrite()
-				}
-			}
-		case c.Close != 0:
-			if st := t.stream(c.Close); st != nil {
-				t.drop(st, "", false)
-			}
 		}
 	}
 }
@@ -199,7 +221,7 @@ func (t *Tunnel) keep(stop chan struct{}) {
 		}
 		t.mu.Unlock()
 		for _, st := range idle {
-			t.drop(st, "idle", true)
+			t.drop(st, true)
 		}
 	}
 }
@@ -211,7 +233,7 @@ func (t *Tunnel) stream(id uint32) *stream {
 }
 
 // drop ends a stream; tell: Brine does not know yet.
-func (t *Tunnel) drop(st *stream, reason string, tell bool) {
+func (t *Tunnel) drop(st *stream, tell bool) {
 	st.mu.Lock()
 	was := st.done
 	st.done = true
@@ -223,9 +245,10 @@ func (t *Tunnel) drop(st *stream, reason string, tell bool) {
 	delete(t.streams, st.id)
 	t.mu.Unlock()
 	st.c.Close()
-	st.once.Do(func() { close(st.open) })
 	if tell {
-		_ = t.send(control{Close: st.id, Reason: reason})
+		var b [head]byte
+		Frame(b[:], KindClose, st.id)
+		_ = t.conn.Write(ws.Binary, b[:])
 	}
 }
 
@@ -319,48 +342,39 @@ func (t *Tunnel) carry(c net.Conn, port int) {
 	if t.next == 0 {
 		t.next = 1
 	}
-	st := &stream{id: t.next, c: c, open: make(chan struct{}), last: time.Now()}
+	for t.streams[t.next] != nil || t.next == 0 {
+		t.next++
+	}
+	st := &stream{id: t.next, c: c, last: time.Now()}
 	t.streams[st.id] = st
 	t.mu.Unlock()
-	if t.send(control{Open: st.id, Port: port}) != nil {
-		t.drop(st, "", false)
+	buf := make([]byte, head+chunk)
+	Frame(buf, KindOpen, st.id)
+	binary.BigEndian.PutUint16(buf[head:], uint16(port))
+	if t.conn.Write(ws.Binary, buf[:head+2]) != nil {
+		t.drop(st, false)
 		return
 	}
-	select {
-	case <-st.open:
-	case <-time.After(20 * time.Second):
-		t.drop(st, "the session did not answer", true)
-		return
-	}
-	st.mu.Lock()
-	done := st.done
-	st.mu.Unlock()
-	if done {
-		return
-	}
-	buf := make([]byte, 4+chunk)
-	binary.BigEndian.PutUint32(buf, st.id)
+	Frame(buf, KindData, st.id)
 	for {
-		n, err := c.Read(buf[4:])
+		n, err := c.Read(buf[head:])
 		if n > 0 {
 			st.touch()
-			if t.conn.Write(ws.Binary, buf[:4+n]) != nil {
-				t.drop(st, "", false)
+			if t.conn.Write(ws.Binary, buf[:head+n]) != nil {
+				t.drop(st, false)
 				return
 			}
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				// This side is done sending; the answer may still come.
-				st.mu.Lock()
-				done := st.done
-				st.mu.Unlock()
-				if !done {
-					_ = t.send(control{End: st.id})
+				// The wire has no half-close, and a program that is done
+				// sending may still wait for its answer: the stream stays
+				// while the answer comes, and a little longer.
+				for st.fresh(Linger) {
+					time.Sleep(Linger / 10)
 				}
-				return
 			}
-			t.drop(st, "the connection here closed", true)
+			t.drop(st, true)
 			return
 		}
 	}
@@ -387,9 +401,13 @@ func (t *Tunnel) Close() {
 	t.ports = nil
 	t.mu.Unlock()
 	for _, st := range streams {
-		t.drop(st, "", false)
+		t.drop(st, false)
 	}
-	_ = t.conn.Close()
+	if t.broken {
+		_ = t.conn.CloseWith(1011)
+	} else {
+		_ = t.conn.Close()
+	}
 	if t.OnPorts != nil {
 		t.OnPorts(nil)
 	}

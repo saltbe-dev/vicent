@@ -280,9 +280,12 @@ func (c *Conn) write(op int, data []byte) error {
 	return nil
 }
 
-// Close says goodbye and closes the connection.
-func (c *Conn) Close() error {
-	_ = c.write(opClose, []byte{0x03, 0xe8})
+// Close says goodbye (1000: done, as meant) and closes the connection.
+func (c *Conn) Close() error { return c.CloseWith(1000) }
+
+// CloseWith says goodbye with a code of RFC 6455, section 7.4.
+func (c *Conn) CloseWith(code uint16) error {
+	_ = c.write(opClose, []byte{byte(code >> 8), byte(code)})
 	c.wmu.Lock()
 	c.closed = true
 	c.wmu.Unlock()

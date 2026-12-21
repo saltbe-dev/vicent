@@ -6,8 +6,6 @@ package tunneltest
 import (
 	"encoding/binary"
 	"encoding/json"
-	"errors"
-	"io"
 	"net"
 	"net/http"
 	"sync"
@@ -28,7 +26,7 @@ type Peer struct {
 	listening []tunnel.Port
 	told      chan struct{}
 	allowed   map[int]bool
-	streams   map[uint32]net.Conn
+	streams   map[uint32]chan []byte
 	// Opened counts the streams Vicent asked for.
 	opened int
 	done   chan struct{}
@@ -40,7 +38,7 @@ func Open(address string, header http.Header, dial func(port int) (net.Conn, err
 	if err != nil {
 		return nil, err
 	}
-	p := &Peer{Dial: dial, conn: c, told: make(chan struct{}, 16), allowed: map[int]bool{}, streams: map[uint32]net.Conn{}, done: make(chan struct{})}
+	p := &Peer{Dial: dial, conn: c, told: make(chan struct{}, 16), allowed: map[int]bool{}, streams: map[uint32]chan []byte{}, done: make(chan struct{})}
 	go p.serve()
 	return p, nil
 }
@@ -87,8 +85,9 @@ func (p *Peer) text(v any) {
 func (p *Peer) serve() {
 	defer func() {
 		p.mu.Lock()
-		for _, c := range p.streams {
-			c.Close()
+		for id, in := range p.streams {
+			delete(p.streams, id)
+			close(in)
 		}
 		p.mu.Unlock()
 		close(p.done)
@@ -99,29 +98,49 @@ func (p *Peer) serve() {
 			return
 		}
 		if kind == ws.Binary {
-			if len(data) < 4 {
+			if len(data) < 5 {
 				continue
 			}
+			id := binary.BigEndian.Uint32(data[1:])
 			p.mu.Lock()
-			c := p.streams[binary.BigEndian.Uint32(data)]
+			in := p.streams[id]
 			p.mu.Unlock()
-			if c != nil {
-				_, _ = c.Write(data[4:])
+			switch data[0] {
+			case tunnel.KindOpen:
+				p.mu.Lock()
+				p.opened++
+				ok := in == nil && len(data) == 7 && len(p.streams) < tunnel.MaxStreams && p.allowed[int(binary.BigEndian.Uint16(data[5:]))]
+				if ok {
+					in = make(chan []byte, 1024)
+					p.streams[id] = in
+				}
+				p.mu.Unlock()
+				if !ok {
+					p.close(id) // refused: closed at once
+					continue
+				}
+				go p.carry(id, int(binary.BigEndian.Uint16(data[5:])), in)
+			case tunnel.KindData:
+				if in != nil {
+					select {
+					case in <- data[5:]:
+					default: // a test's peer: it does not hold more than this
+					}
+				}
+			case tunnel.KindClose:
+				if in != nil {
+					p.mu.Lock()
+					delete(p.streams, id)
+					p.mu.Unlock()
+					close(in)
+				}
 			}
 			continue
 		}
 		var m struct {
 			Listening []tunnel.Port `json:"listening"`
-			Open      uint32        `json:"open"`
-			Port      int           `json:"port"`
-			End       uint32        `json:"end"`
-			Close     uint32        `json:"close"`
 		}
-		if json.Unmarshal(data, &m) != nil {
-			continue
-		}
-		switch {
-		case m.Listening != nil:
+		if json.Unmarshal(data, &m) == nil && m.Listening != nil {
 			p.mu.Lock()
 			p.listening = m.Listening
 			p.mu.Unlock()
@@ -129,64 +148,55 @@ func (p *Peer) serve() {
 			case p.told <- struct{}{}:
 			default:
 			}
-		case m.Open != 0:
-			go p.open(m.Open, m.Port)
-		case m.End != 0:
-			p.mu.Lock()
-			c := p.streams[m.End]
-			p.mu.Unlock()
-			if tc, ok := c.(*net.TCPConn); ok {
-				_ = tc.CloseWrite()
-			}
-		case m.Close != 0:
-			p.mu.Lock()
-			c := p.streams[m.Close]
-			delete(p.streams, m.Close)
-			p.mu.Unlock()
-			if c != nil {
-				c.Close()
-			}
 		}
 	}
 }
 
-// open dials the port for a stream: a port of the list, and no other.
-func (p *Peer) open(id uint32, port int) {
-	p.mu.Lock()
-	ok := p.allowed[port]
-	p.opened++
-	p.mu.Unlock()
-	if !ok {
-		p.text(map[string]any{"close": id, "reason": "not a port of this session"})
-		return
+func (p *Peer) close(id uint32) {
+	var b [5]byte
+	tunnel.Frame(b[:], tunnel.KindClose, id)
+	_ = p.conn.Write(ws.Binary, b[:])
+}
+
+// carry dials the port for a stream (a port of the list, and no other) and
+// passes what comes, both ways. What Vicent sent while it dialed waits in in.
+func (p *Peer) carry(id uint32, port int, in chan []byte) {
+	gone := func() bool { // Vicent closed it, or the tunnel ended
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.streams[id] != in {
+			return true
+		}
+		delete(p.streams, id)
+		return false
 	}
 	c, err := p.Dial(port)
 	if err != nil {
-		p.text(map[string]any{"close": id, "reason": "nothing answers on this port in the session"})
+		if !gone() {
+			p.close(id)
+		}
 		return
 	}
-	p.mu.Lock()
-	p.streams[id] = c
-	p.mu.Unlock()
-	p.text(map[string]any{"opened": id})
-	buf := make([]byte, 4+32<<10)
-	binary.BigEndian.PutUint32(buf, id)
-	for {
-		n, err := c.Read(buf[4:])
-		if n > 0 {
-			if p.conn.Write(ws.Binary, buf[:4+n]) != nil {
-				return
+	defer c.Close()
+	go func() {
+		for b := range in {
+			if _, err := c.Write(b); err != nil {
+				break
 			}
 		}
+		c.Close() // Vicent closed the stream
+	}()
+	buf := make([]byte, 5+32<<10)
+	tunnel.Frame(buf, tunnel.KindData, id)
+	for {
+		n, err := c.Read(buf[5:])
+		if n > 0 && p.conn.Write(ws.Binary, buf[:5+n]) != nil {
+			return
+		}
 		if err != nil {
-			if errors.Is(err, io.EOF) {
-				p.text(map[string]any{"end": id})
+			if !gone() {
+				p.close(id)
 			}
-			p.text(map[string]any{"close": id})
-			p.mu.Lock()
-			delete(p.streams, id)
-			p.mu.Unlock()
-			c.Close()
 			return
 		}
 	}

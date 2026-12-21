@@ -1,6 +1,7 @@
 package tunnel_test
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"net"
@@ -77,8 +78,10 @@ func echo(t *testing.T) net.Listener {
 			}
 			go func() {
 				defer c.Close()
-				b, _ := io.ReadAll(c) // until this side is told there is no more
-				_, _ = c.Write([]byte(strings.ToUpper(string(b))))
+				// One line, answered: the wire has no way to say "no more to
+				// send" and still take an answer, so nothing waits for that.
+				b, _ := bufio.NewReaderSize(c, 1<<20).ReadString('\n')
+				_, _ = c.Write([]byte(strings.ToUpper(strings.TrimSuffix(b, "\n"))))
 			}()
 		}
 	}()
@@ -93,7 +96,7 @@ func ask(t *testing.T, port int, text string) (string, error) {
 	}
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-	if _, err := c.Write([]byte(text)); err != nil {
+	if _, err := c.Write([]byte(text + "\n")); err != nil {
 		return "", err
 	}
 	_ = c.(*net.TCPConn).CloseWrite()
