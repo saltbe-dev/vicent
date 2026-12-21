@@ -165,6 +165,7 @@ export function ProjectView({ id }: { id: string }) {
           case "brine":
             refreshLink();
             if (e.data === "returned") setSent("returned");
+            if (e.data === "undone") setSent("");
             break;
           case "screens":
             setScreens(byId(e.data as Screen[]));

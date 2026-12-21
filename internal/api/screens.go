@@ -106,7 +106,8 @@ func firstLine(s string, max int) string {
 }
 
 // judge turns a page's report into what is known about the frame.
-func judge(rep watchReport) health {
+// path is the frame's own: a page that ended somewhere else was sent there.
+func judge(rep watchReport, path string) health {
 	h := health{Page: true, At: time.Now()}
 	for i, e := range rep.Errors {
 		if i < 5 {
@@ -130,7 +131,13 @@ func judge(rep watchReport) health {
 			h.Samples = append(h.Samples, oneLine(s, 220))
 		}
 	}
+	// Where the page was asked to be: the frame's path, or (a link followed
+	// inside the frame) where it first loaded. A server sends to its sign-in
+	// page before any of the page's code runs, so the frame's path counts.
 	first, now := oneLine(rep.First, 300), oneLine(rep.Path, 300)
+	if path != "" && !signInPath.MatchString(path) {
+		first = path
+	}
 	switch {
 	case rep.Overlay != "":
 		h.Trouble, h.Detail = TroubleBuild, oneLine(rep.Overlay, 400)
@@ -284,7 +291,7 @@ func (s *Server) frameHealth(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"screens": s.screensOf(p)})
 		return
 	}
-	h := judge(rep)
+	h := judge(rep, cfg.Frames[i].Path)
 	if s.setHealth(l, cfg.Frames[i].ID, h) {
 		s.publishScreens(p)
 		s.troubled(p, l, cfg.Frames[i], h)

@@ -804,6 +804,12 @@ func TestBridgeScreenHealth(t *testing.T) {
 	if sc := e.screens(o.ID); sc["account"].View != "live" {
 		t.Errorf("the other frame: %+v", sc["account"])
 	}
+	// A server that sends to its sign-in page does it before the page's
+	// code runs: the page only ever saw /login, and the frame's path says
+	// it was meant to be somewhere else.
+	if got := report("account", map[string]any{"first": "/login", "path": "/login"}); got.Trouble != "sign-in" {
+		t.Errorf("sent to sign in by the server: %+v", got)
+	}
 }
 
 func (e *embedded) waitRunning(id string) {
