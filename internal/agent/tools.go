@@ -91,6 +91,8 @@ func describeTool(name string, input json.RawMessage, dir string, screen func(re
 			return "Reframed the video", detail
 		case "export_video":
 			return "Exported the video", detail
+		case "view_attachment":
+			return "Looked at the attached file", detail
 		case "list_references":
 			return "Looked through the repo", detail
 		case "search_references":

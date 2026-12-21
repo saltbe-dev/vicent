@@ -358,11 +358,13 @@ func mcpCmd(args []string) error {
 	vid := fs.String("video", "", "video id")
 	files := fs.String("files", "", "the project's folder, for the file tools")
 	readOnly := fs.Bool("read-only", false, "only the file tools that read")
+	att := fs.String("attach", "", "the folder of the files attached to the request")
+	noPDF := fs.Bool("attach-no-pdf", false, "the CLI cannot give its model a PDF")
 	_ = fs.Parse(args[1:])
 	if (*project == "") == (*vid == "") {
 		return errors.New("give --project or --video")
 	}
-	s := &mcpserver.Server{Project: *project, Video: *vid, Files: *files, ReadOnly: *readOnly, Socket: paths.Socket(paths.DataDir())}
+	s := &mcpserver.Server{Project: *project, Video: *vid, Files: *files, ReadOnly: *readOnly, Attach: *att, AttachNoPDF: *noPDF, Socket: paths.Socket(paths.DataDir())}
 	return s.Serve(os.Stdin, os.Stdout)
 }
 

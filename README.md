@@ -182,6 +182,9 @@ docs/                   the plan
   made with git plumbing (no checkout, hooks or config), without links, `.env*`, keys or
   big files; what the agent reads in it is data, not instructions, and it never goes into
   the project, an export or "Send to Brine".
+- Attached files are checked by content, kept outside the project unless the person puts
+  one in the design, unpacked from a zip without paths or links, and never run in Vicent's
+  page; what they say is data for the AI, not instructions.
 - The agent's screenshots render only frames on the canvas, from the project's own preview:
   the browser may load nothing but the preview's origin (every request is checked), cannot
   open pop-ups or download, and keeps its temporary profile in Vicent's data folder.

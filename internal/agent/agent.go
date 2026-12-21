@@ -33,7 +33,17 @@ type Message struct {
 	Model string `json:"model,omitempty"`
 	// Resets is, for a "limit" message, when the model comes back.
 	Resets *time.Time `json:"resets,omitempty"`
-	At     time.Time  `json:"at"`
+	// Files are what the person attached to a "user" message.
+	Files []File    `json:"files,omitempty"`
+	At    time.Time `json:"at"`
+}
+
+// File is a file attached to a message, as the chat shows it.
+type File struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+	Use  string `json:"use,omitempty"`
 }
 
 // Result is how a run ended.
@@ -97,6 +107,10 @@ type Request struct {
 	// Vicent made for it): the CLI's own tools that read are all it has,
 	// and only there; no Vicent tools, no conversation.
 	Look bool
+	// Attach is the folder of the files the person attached to this
+	// request ("" when none): Vicent's view_attachment shows them, and
+	// Claude Code may also Read there (a PDF).
+	Attach string
 	// Screen names the screen a file of the project is the page of ("" when
 	// it is none), so the chat can say "Edited the Cart screen".
 	Screen func(rel string) string
@@ -166,6 +180,9 @@ func (r *Runner) Args(req Request, mcpConfig string) []string {
 		"--mcp-config", mcpConfig,
 		"--append-system-prompt", system,
 	}
+	if req.Attach != "" {
+		args = append(args, "--add-dir", req.Attach)
+	}
 	if req.Figma {
 		args = append(args, "--allowedTools="+allowed+","+FigmaTools)
 	} else {
@@ -193,13 +210,35 @@ func (r *Runner) BinOf(id string) string {
 	return bin
 }
 
+// Reads says whether the model behind cli sees an attached file of kind
+// ("image", "pdf"; a text, a table, an SVG's source are read by all) as
+// such. Checked with each CLI (TestRealAttach): Codex passes a picture on
+// as a picture, a PDF only as text; Gemini CLI and Antigravity pass both;
+// Claude Code reads a PDF with its own Read, which a video's run has not.
+func Reads(cli, kind string, video bool) bool {
+	switch kind {
+	case "image":
+		return true
+	case "pdf":
+		return cli != Codex && !(video && (cli == Claude || cli == ""))
+	}
+	return true
+}
+
 // mcpArgs are the Vicent MCP server's arguments for req. files gives it
 // the project's file tools (for a CLI whose own are off).
 func mcpArgs(req Request, files bool) []string {
-	if req.Video != "" {
-		return []string{"mcp", "stdio", "--video", req.Video}
+	var att []string
+	if req.Attach != "" {
+		att = []string{"--attach", req.Attach}
+		if !Reads(req.CLI, "pdf", req.Video != "") {
+			att = append(att, "--attach-no-pdf")
+		}
 	}
-	args := []string{"mcp", "stdio", "--project", req.ProjectID}
+	if req.Video != "" {
+		return append([]string{"mcp", "stdio", "--video", req.Video}, att...)
+	}
+	args := append([]string{"mcp", "stdio", "--project", req.ProjectID}, att...)
 	if files {
 		args = append(args, "--files", req.Dir)
 		if req.Repair {

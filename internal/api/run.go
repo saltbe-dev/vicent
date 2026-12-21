@@ -26,6 +26,9 @@ type run struct {
 	title   string
 	started time.Time
 	cancel  context.CancelFunc
+	// prep, when set, makes ready what was attached, in the run (its block
+	// goes before the prompt).
+	prep func() (string, error)
 }
 
 type runView struct {
@@ -43,6 +46,8 @@ type askInput struct {
 	Text  string      `json:"text"`
 	Frame string      `json:"frame,omitempty"`
 	Pick  *agent.Pick `json:"pick,omitempty"`
+	// Files attached to the message (POST /api/attach/{project} first).
+	Files []attachedFile `json:"files,omitempty"`
 }
 
 // ask starts the agent on a request: a pick in a frame and a note, or a
@@ -58,12 +63,25 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	if strings.TrimSpace(in.Text) == "" && len(in.Files) > 0 {
+		in.Text = "Here are some files."
+	}
 	prompt, title, err := buildRequest(p, in)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	s.start(w, p, prompt, title, displayText(in, title), false)
+	files, prep, err := s.attached(p.ID, in.Files, p.Dir, &p, s.choiceOf(p.ID).CLI, false)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	rn, err := s.begin(p, prompt, title, displayText(in, title), false, withFiles{files, prep})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, rn.view())
 }
 
 // start runs the agent on a request in the background, one at a time per
@@ -87,7 +105,18 @@ func (s *Server) start(w http.ResponseWriter, p state.Project, prompt, title, sh
 
 // begin starts the agent on a request, unless it is already working on
 // the project.
-func (s *Server) begin(p state.Project, prompt, title, shown string, figma bool) (*run, error) {
+// withFiles are the files attached to a request, and what puts them where
+// they go when its run starts.
+type withFiles struct {
+	files []agent.File
+	prep  func() (string, error)
+}
+
+func (s *Server) begin(p state.Project, prompt, title, shown string, figma bool, att ...withFiles) (*run, error) {
+	var files []agent.File
+	if len(att) > 0 {
+		files = att[0].files
+	}
 	if err := gitOK(p); err != nil {
 		return nil, err
 	}
@@ -99,6 +128,9 @@ func (s *Server) begin(p state.Project, prompt, title, shown string, figma bool)
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
 	rn := &run{id: hex.EncodeToString(b), title: title, started: time.Now().UTC(), cancel: cancel}
+	if len(att) > 0 {
+		rn.prep = att[0].prep
+	}
 	l.mu.Lock()
 	if l.run != nil {
 		l.mu.Unlock()
@@ -112,7 +144,7 @@ func (s *Server) begin(p state.Project, prompt, title, shown string, figma bool)
 	if s.stopRepair(l) {
 		s.publishScreens(p)
 	}
-	user := agent.Message{Kind: "user", Text: shown, At: time.Now().UTC()}
+	user := agent.Message{Kind: "user", Text: shown, Files: files, At: time.Now().UTC()}
 	l.addMessage(user)
 	s.Hub.Publish(events.Event{Type: "message", Project: p.ID, Data: user})
 	s.Hub.Publish(events.Event{Type: "run", Project: p.ID, Data: map[string]any{"state": "running", "run": rn.view()}})
@@ -274,6 +306,15 @@ func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run,
 			return
 		}
 	}
+	if rn.prep != nil {
+		block, err := rn.prep()
+		if err != nil {
+			unlock()
+			end("error", "", err)
+			return
+		}
+		prompt = block + prompt
+	}
 	unlock()
 	cur, _ := s.Store.Project(p.ID)
 	ch := s.choiceOf(p.ID)
@@ -303,7 +344,7 @@ func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run,
 	l.limited = nil
 	l.mu.Unlock()
 	prompt = s.refsContext(cur) + prompt
-	res, err := s.Runner.Run(ctx, agent.Request{CLI: ch.CLI, Model: ch.Model, ProjectID: p.ID, Dir: p.Repo(), Prompt: prompt, Session: session, Figma: figma, Screen: screenNamer(p.Dir), Guest: guestOf(cur)}, said)
+	res, err := s.Runner.Run(ctx, agent.Request{CLI: ch.CLI, Model: ch.Model, ProjectID: p.ID, Dir: p.Repo(), Prompt: prompt, Session: session, Figma: figma, Screen: screenNamer(p.Dir), Guest: guestOf(cur), Attach: s.attachDir(p.ID)}, said)
 	if res.Session != "" {
 		_ = s.Store.SetSession(p.ID, res.Session, ch.CLI)
 	}

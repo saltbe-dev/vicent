@@ -297,6 +297,7 @@ func (s *Server) removeVideo(w http.ResponseWriter, r *http.Request) {
 	delete(vs.chats, id)
 	vs.mu.Unlock()
 	v, _ := vs.Store.Get(id)
+	_ = s.attachStore().RemoveScope("video-" + id)
 	if err := vs.Store.Remove(id); err != nil {
 		videoErr(w, err)
 		return
@@ -1063,13 +1064,26 @@ func (s *Server) askVideo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Text string `json:"text"`
+		Text  string         `json:"text"`
+		Files []attachedFile `json:"files"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	text := strings.TrimSpace(in.Text)
+	if text == "" && len(in.Files) > 0 {
+		text = "Here are some files."
+	}
+	files, prep, err := s.attached("video-"+id, in.Files, "", nil, s.choiceOf("").CLI, true)
+	block := ""
+	if err == nil && prep != nil {
+		block, err = prep() // nothing goes into a project: only the block
+	}
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	if text == "" || len(text) > 8000 {
 		writeErr(w, http.StatusBadRequest, errors.New("say what to change (at most 8000 characters)"))
 		return
@@ -1106,11 +1120,11 @@ func (s *Server) askVideo(w http.ResponseWriter, r *http.Request) {
 		session = ""
 	}
 	vs.mu.Unlock()
-	user := agent.Message{Kind: "user", Text: text, At: time.Now().UTC()}
+	user := agent.Message{Kind: "user", Text: strings.TrimSpace(in.Text), Files: files, At: time.Now().UTC()}
 	vs.addMessage(id, user)
 	s.Hub.Publish(events.Event{Type: "video.message", Data: map[string]any{"id": id, "message": user}})
 	s.Hub.Publish(events.Event{Type: "video.run", Data: map[string]any{"id": id, "state": "running", "run": rn.view()}})
-	go s.runVideoAgent(ctx, id, rn, text, session, ch)
+	go s.runVideoAgent(ctx, id, rn, block+text, session, ch)
 	writeJSON(w, http.StatusAccepted, rn.view())
 }
 
@@ -1128,7 +1142,7 @@ func (s *Server) runVideoAgent(ctx context.Context, id string, rn *run, prompt, 
 	// The agent works in the video's own folder in Vicent's data: nothing
 	// of the person's is there.
 	dir := filepath.Join(vs.Store.Dir, id)
-	res, err := s.Runner.Run(ctx, agent.Request{CLI: ch.CLI, Model: ch.Model, Video: id, Dir: dir, Prompt: prompt, Session: session}, emit)
+	res, err := s.Runner.Run(ctx, agent.Request{CLI: ch.CLI, Model: ch.Model, Video: id, Dir: dir, Prompt: prompt, Session: session, Attach: s.attachDir("video-" + id)}, emit)
 	vs.mu.Lock()
 	if c := vs.chats[id]; c != nil {
 		c.run = nil

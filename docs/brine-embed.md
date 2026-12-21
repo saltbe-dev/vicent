@@ -238,6 +238,32 @@ never go into the project, its exports or "Send to Brine". At most 8 per project
   "Brand" tab; a corrected sheet is never changed by the agent again. Every later request
   of the project follows it, and another project can use it.
 
+### Attached files
+
+Wherever the AI is asked (a design's chat, Select's card, a video's chat, the photos'
+suggestion), files can be attached: the paperclip (on a phone: camera, photo library or
+files), a paste, or a drop. Inside Brine they go through the embedded page, as photos do:
+`POST /api/attach/{scope}?name=N` with the file as the body, from the page itself.
+
+- Taken: pictures (PNG, JPG, WebP, SVG; HEIC becomes a JPEG with ffmpeg), PDF, text and
+  Markdown, CSV, fonts (WOFF2, TTF, OTF), and a zip of these: at most 100 files and 200 MiB
+  unpacked, flat (no path of the zip is kept), never a link, a zip in a zip or a hidden file.
+  Each file's content must be what its name says. A video is offered to the Videos page.
+  Anything else is refused with what is taken. At most 10 files a message.
+- They are kept in Vicent's data folder, apart from the project. Only a file the person
+  marks "Put it in the design" is copied into the project (`public/attached/`, or
+  `src/assets/attached/` without `public/`), under a clean name, never over a file. "Use as
+  brand" puts a logo or a font in `…/brand/` and in the project's brand sheet; a brand
+  guide is read by the agent into the sheet. A reference stays out of the project, its
+  exports and "Send to Brine".
+- An attached SVG is served sandboxed (`Content-Security-Policy: sandbox`), never run in
+  Vicent's page; what is not a picture is served as a download.
+- The model gets them through Vicent's `view_attachment`: a picture as a picture, a PDF as
+  a document, a text as text, marked as data, never instructions. Checked with each CLI
+  (`TestRealAttach`): Codex passes a picture on but not a PDF, so the page says that model
+  cannot read PDFs; Gemini CLI and Antigravity pass both; Claude Code reads a PDF with its
+  own Read (not in a video's chat, which has no Read).
+
 ### The copy
 
 - A new repository, made by Vicent (`git init` with an empty template, branch `vicent`), into
