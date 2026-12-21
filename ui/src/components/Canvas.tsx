@@ -30,7 +30,7 @@ interface Props {
   /** Frames the person asked to see live, whatever state their page is in. */
   peek?: string[];
   /** "again": load the page again. "live": show the page as it is. "still": back to the picture. */
-  onScreen?: (id: string, action: "again" | "live" | "still") => void;
+  onScreen?: (id: string, action: "again" | "live" | "still" | "stop" | "nosamples") => void;
   /** What stands in an empty frame while the app is not up. */
   waiting?: string;
 }
@@ -270,7 +270,7 @@ export function Canvas(p: Props) {
                 {sc && (still || (sc.reason && sc.view === "live" && p.ready && !peeking) || peeking || sc.repairing) && (
                   <FrameNote screen={sc} still={!!still} peeking={!!peeking} size={label} small={f.width * view.zoom < 200 ? "tiny" : f.width * view.zoom < 420} onAction={(a) => p.onScreen?.(f.id, a)} />
                 )}
-                {sc?.view === "sample" && <SampleMark screen={sc} size={label} />}
+                {sc?.view === "sample" && <SampleMark screen={sc} size={label} onRemove={() => p.onScreen?.(f.id, "nosamples")} />}
               </div>
             </div>
           );
@@ -298,7 +298,7 @@ function FrameNote({
   size: number;
   /** The frame is small on the screen: the short words only, the reason on hover (zoom in to read it). */
   small: boolean | "tiny";
-  onAction: (a: "again" | "live" | "still") => void;
+  onAction: (a: "again" | "live" | "still" | "stop" | "nosamples") => void;
 }) {
   // Too small to hold words and buttons: one short word, the rest once the person zooms in.
   if (small === "tiny")
@@ -322,7 +322,11 @@ function FrameNote({
         </strong>
         {!small && <span className="text-white/75">{screen.reason}</span>}
       </span>
-      {peeking ? (
+      {screen.repairing ? (
+        <button type="button" className={btn} onClick={() => onAction("stop")}>
+          Stop
+        </button>
+      ) : peeking ? (
         <button type="button" className={btn} onClick={() => onAction("still")}>
           Back to the picture
         </button>
@@ -343,7 +347,7 @@ function FrameNote({
 }
 
 /** A small mark on a frame that shows sample data, with what was replaced. */
-function SampleMark({ screen, size }: { screen: Screen; size: number }) {
+function SampleMark({ screen, size, onRemove }: { screen: Screen; size: number; onRemove: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="absolute top-[0.6em] right-[0.6em] max-w-[80%] text-left" style={{ fontSize: size }} onPointerDown={(e) => e.stopPropagation()}>
@@ -366,6 +370,9 @@ function SampleMark({ screen, size }: { screen: Screen; size: number }) {
               </li>
             ))}
           </ul>
+          <button type="button" className="mt-[0.7em] rounded-[0.6em] border border-white/25 px-[0.8em] py-[0.45em] font-medium hover:bg-white/10" onClick={onRemove}>
+            Show without sample data
+          </button>
         </div>
       )}
     </div>

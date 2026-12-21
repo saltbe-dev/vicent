@@ -1037,3 +1037,186 @@ func TestBridgeSettings(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 }
+
+// A screen that still fails is repaired in a layer of the preview alone:
+// an API the pages ask, a service the app's server asks, a signed-in
+// user. Once per cause, stoppable, and never in what goes back.
+func TestBridgeRepair(t *testing.T) {
+	needNPM(t)
+	claude := t.TempDir()
+	if err := os.WriteFile(filepath.Join(claude, ".credentials.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan := filepath.Join(t.TempDir(), "plan.json")
+	api, db := freeAddr(t), freeAddr(t)
+	_, apiPort, _ := net.SplitHostPort(api)
+	_, dbPort, _ := net.SplitHostPort(db)
+	write := func(v string) {
+		if err := os.WriteFile(plan, []byte(v), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"answers":[{"method":"GET","path":"/api/products","body":"[{\"name\":\"Sourdough\"}]"},{"path":"/app.js","type":"text/javascript","body":"alert(1)"}],` +
+		`"cookies":[{"name":"session","value":"sample"},{"name":"vicent-epoch","value":"x"}],` +
+		`"services":[{"port":` + dbPort + `,"answers":[{"path":"/notes","body":"[\"a sample note\"]"}]},{"port":22,"answers":[]}],"note":"Sample notes and a sample user."}`)
+	e := startEmbeddedWith(t, "CLAUDE_CONFIG_DIR="+claude, "FAKE_REPAIR="+plan)
+	s := newSession(t, map[string]string{
+		".gitignore":   "node_modules\n",
+		"package.json": `{"name":"app","private":true,"scripts":{"dev":"FAKE_SIGNIN=1 FAKE_API_PORT=` + apiPort + ` FAKE_DB_PORT=` + dbPort + ` exec \"$FAKEDEV\""}}` + "\n",
+	})
+	base, bundle := s.snapshot()
+	code, o := e.send(map[string]any{"link": "repair:/", "name": "Repair", "base": base, "paths": []string{"/", "/notes", "/account"}}, bundle)
+	if code != http.StatusCreated {
+		t.Fatalf("open: %d %+v", code, o)
+	}
+	e.waitRunning(o.ID)
+	calls := func() int {
+		b, _ := os.ReadFile(plan + ".calls")
+		return strings.Count(string(b), "\n")
+	}
+	until := func(what string, ok func(map[string]screenState) bool) map[string]screenState {
+		t.Helper()
+		for i := 0; ; i++ {
+			sc := e.screens(o.ID)
+			if ok(sc) {
+				return sc
+			}
+			if i > 600 {
+				t.Fatalf("%s: %+v (repairs: %d)\n%s", what, sc, calls(), e.logs.String())
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	// The server's service and its sign-in: found by Vicent's own look, repaired by itself.
+	sc := until("notes and account repaired", func(sc map[string]screenState) bool {
+		return sc["notes"].View == "sample" && sc["account"].View == "sample"
+	})
+	if !strings.Contains(strings.Join(sc["notes"].Samples, ","), "port "+dbPort) || !strings.Contains(strings.Join(sc["account"].Samples, ","), "signed-in") {
+		t.Errorf("what stands in is not said: %+v", sc)
+	}
+	resp, body := e.req("GET", e.frames, "/notes", nil, map[string]string{"Sec-Fetch-Dest": "iframe"})
+	if resp.StatusCode != 200 || !strings.Contains(body, "a sample note") {
+		t.Errorf("the notes page with the sample service: %d %s", resp.StatusCode, body)
+	}
+	// What the page asks and fails: told by the page's watch.
+	report := map[string]any{"first": "/", "path": "/", "failed": []map[string]any{{"method": "GET", "url": "/api/products?page=1", "status": 502}}}
+	before := calls()
+	if code := e.json("POST", "/api/projects/"+o.ID+"/frames/home/health", report, nil); code != 200 {
+		t.Fatalf("health: %d", code)
+	}
+	for i := 0; calls() == before; i++ {
+		if i > 400 {
+			t.Fatal("no repair for a failed request")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	for i := 0; ; i++ {
+		resp, body = e.req("GET", e.frames, "/api/products?page=1", nil, nil)
+		if resp.Header.Get("X-Vicent-Sample") != "" {
+			break
+		}
+		if i > 400 {
+			t.Fatalf("no sample for the failed request: %d %s", resp.StatusCode, body)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if resp.StatusCode != 200 || !strings.Contains(body, "Sourdough") || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+		t.Errorf("the sample answer: %d %q %s", resp.StatusCode, resp.Header.Get("Content-Type"), body)
+	}
+	// What a layer may not hold: a script, Vicent's own cookie, a port below 1024.
+	if resp, body := e.req("GET", e.frames, "/app.js", nil, nil); strings.Contains(body, "alert(1)") && resp.Header.Get("Content-Type") != "application/json; charset=utf-8" {
+		t.Errorf("a sample served as a script: %q", resp.Header.Get("Content-Type"))
+	}
+	layer, _ := os.ReadFile(filepath.Join(e.data, "samples", o.ID+".json"))
+	if strings.Contains(string(layer), "vicent-epoch") || strings.Contains(string(layer), `"port":22`) {
+		t.Errorf("the layer kept what it may not: %s", layer)
+	}
+	// Once per cause: the same failure again asks nobody.
+	n := calls()
+	_ = e.json("POST", "/api/projects/"+o.ID+"/frames/home/health", map[string]any{"first": "/", "path": "/"}, nil)
+	_ = e.json("POST", "/api/projects/"+o.ID+"/frames/home/health", report, nil)
+	time.Sleep(500 * time.Millisecond)
+	if calls() != n {
+		t.Errorf("the same cause was repaired again: %d calls, then %d", n, calls())
+	}
+	// Nothing of it is in the project, or in what goes back.
+	if resp, _ := e.bridge("GET", "/api/brine/projects/"+o.ID+"/bundle", nil, ""); resp.StatusCode != http.StatusNoContent {
+		t.Errorf("the repair made something to send back: %d", resp.StatusCode)
+	}
+	// "Try again" may repair once more, and the person can stop it.
+	if err := os.WriteFile(plan+".sleep", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := e.json("POST", "/api/projects/"+o.ID+"/repair", nil, nil); code != 200 {
+		t.Fatalf("again: %d", code)
+	}
+	_ = e.json("POST", "/api/projects/"+o.ID+"/frames/home/health", report, nil)
+	var st struct {
+		Frames []struct {
+			ID        string `json:"id"`
+			Repairing bool   `json:"repairing"`
+		} `json:"frames"`
+	}
+	repairing := func() bool {
+		st.Frames = nil // "repairing" is left out when false
+		_ = e.bridgeJSON("GET", "/api/brine/projects/"+o.ID, nil, &st)
+		for _, f := range st.Frames {
+			if f.Repairing {
+				return true
+			}
+		}
+		return false
+	}
+	for i := 0; !repairing(); i++ {
+		if i > 400 {
+			t.Fatal("no repair after Try again")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if code := e.json("POST", "/api/projects/"+o.ID+"/repair/cancel", nil, nil); code != 200 || repairing() {
+		t.Errorf("stop: %d, still repairing", code)
+	}
+	// The person takes the samples away.
+	if code := e.json("DELETE", "/api/projects/"+o.ID+"/samples", nil, nil); code != 200 {
+		t.Fatalf("remove: %d", code)
+	}
+	if resp, _ := e.req("GET", e.frames, "/api/products", nil, nil); resp.Header.Get("X-Vicent-Sample") != "" {
+		t.Error("a sample answered after the samples were taken away")
+	}
+}
+
+// Without a Claude account a failing screen still shows the session's
+// picture, and says what Claude would do; nobody is asked.
+func TestBridgeRepairNoClaude(t *testing.T) {
+	needNPM(t)
+	plan := filepath.Join(t.TempDir(), "plan.json")
+	e := startEmbeddedWith(t, "CLAUDE_CONFIG_DIR="+t.TempDir(), "FAKE_REPAIR="+plan, "ANTHROPIC_API_KEY=", "CLAUDE_CODE_OAUTH_TOKEN=")
+	s := newSession(t, map[string]string{"package.json": `{"name":"app","private":true,"scripts":{"dev":"FAKE_SIGNIN=1 exec \"$FAKEDEV\""}}` + "\n"})
+	base, bundle := s.snapshot()
+	png := []byte("\x89PNG\r\n\x1a\nthe account")
+	code, o := e.sendWith(map[string]any{"link": "noclaude:/", "name": "No Claude", "base": base, "paths": []string{"/", "/account"}}, bundle,
+		map[string]string{"stills": stillsZip(t, map[string][]byte{"1.png": png})})
+	if code != http.StatusCreated {
+		t.Fatalf("open: %d %+v", code, o)
+	}
+	e.waitRunning(o.ID)
+	for i := 0; ; i++ {
+		sc := e.screens(o.ID)["account"]
+		if sc.View == "still" && sc.Trouble == "sign-in" {
+			if !strings.Contains(sc.Reason, "With Claude connected") {
+				t.Errorf("the reason: %q", sc.Reason)
+			}
+			break
+		}
+		if i > 600 {
+			t.Fatalf("account: %+v", sc)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, body := e.req("GET", e.ui, "/api/projects/"+o.ID+"/frames/account/still", nil, nil); body != string(png) {
+		t.Error("the picture is not served")
+	}
+	if _, err := os.Stat(plan + ".calls"); err == nil {
+		t.Error("a repair ran without Claude")
+	}
+}

@@ -1055,9 +1055,18 @@ func (s *Server) bridgeTunnel(w http.ResponseWriter, r *http.Request) {
 		if st := l.dev.Status(); st.Port == port && st.State != devserver.StateStopped {
 			return "the copy of the app runs on this port in Vicent"
 		}
+		// The session's own service takes the place of a sample of it.
+		l.services.Stop(port)
 		return ""
 	}
-	t.OnPorts = func([]tunnel.Port) { s.Hub.Publish(events.Event{Type: "brine", Project: p.ID, Data: "tunnel"}) }
+	t.OnPorts = func([]tunnel.Port) {
+		s.Hub.Publish(events.Event{Type: "brine", Project: p.ID, Data: "tunnel"})
+		go func() { // a sample service comes back where the session's port went
+			if s.liveOf(p.ID) == l {
+				s.applyLayer(l)
+			}
+		}()
+	}
 	l.mu.Lock()
 	old := l.tunnel
 	l.tunnel = t

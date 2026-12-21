@@ -78,6 +78,8 @@ type Server struct {
 	done   chan struct{}
 	// said is a port the server's own output named as where it listens.
 	said int
+	// again: the next start installs whether or not it looks needed.
+	again bool
 }
 
 const maxLog = 200
@@ -119,6 +121,21 @@ func (s *Server) SetSecret(env []string) {
 // Restart stops the server, if it runs, and starts it again.
 func (s *Server) Restart() {
 	s.Stop()
+	s.Start()
+}
+
+// Reinstall installs the app's packages again, whatever is there, and
+// starts the server.
+func (s *Server) Reinstall() {
+	s.Stop()
+	dir := s.InstallDir
+	if dir == "" {
+		dir = s.Dir
+	}
+	s.mu.Lock()
+	s.again = true
+	s.mu.Unlock()
+	_ = os.Remove(filepath.Join(dir, "node_modules", stampFile))
 	s.Start()
 }
 
@@ -316,6 +333,9 @@ func (s *Server) install(ctx context.Context) bool {
 			need = true
 		}
 	}
+	s.mu.Lock()
+	need, s.again = need || s.again, false
+	s.mu.Unlock()
 	if !need {
 		return true
 	}

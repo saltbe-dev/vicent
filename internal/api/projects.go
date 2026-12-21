@@ -19,6 +19,7 @@ import (
 	"github.com/saltbe-dev/vicent/internal/gitx"
 	"github.com/saltbe-dev/vicent/internal/preview"
 	"github.com/saltbe-dev/vicent/internal/project"
+	"github.com/saltbe-dev/vicent/internal/sample"
 	"github.com/saltbe-dev/vicent/internal/state"
 	"github.com/saltbe-dev/vicent/internal/tokens"
 	"github.com/saltbe-dev/vicent/internal/tunnel"
@@ -40,6 +41,15 @@ type live struct {
 	tunnel *tunnel.Tunnel
 	// health is what is known about each frame's page (screens.go).
 	health map[string]health
+	// layer is what stands in, in the preview only, for what the app could
+	// not get here (repair.go); services are its services while they run,
+	// repair the repair on its way, note what the last one said.
+	layer    *sample.Layer
+	services sample.Services
+	repair   *repairRun
+	note     string
+	// needed is, per frame, the trouble it had before samples stood in.
+	needed map[string]string
 	chat   []agent.Message
 	cfgMod time.Time
 	tokMod time.Time
@@ -541,12 +551,16 @@ func (s *Server) open(p state.Project) (*live, error) {
 		} else {
 			pv.SetUpstream(0)
 		}
+		if p.Brine != nil {
+			s.devChanged(p, l, st)
+		}
 		st.Log = nil
 		s.Hub.Publish(events.Event{Type: "dev", Project: p.ID, Data: st})
 	}, OnInstalled: func() { s.keepInstall(p) }}
 	s.guestDev(l.dev, p)
 	l.dev.Secret = s.settings[p.ID]
 	s.live[p.ID] = l
+	s.openLayer(p, l)
 	l.dev.Start()
 	if s.Shared != nil {
 		s.Hub.Publish(events.Event{Type: "open", Data: map[string]string{"project": p.ID, "name": p.Name}})
@@ -623,6 +637,7 @@ func (s *Server) handOver(p state.Project) error {
 		s.Shared.SetProject("")
 		// Its dev server stops in the background: the port is already free of it.
 		l.closeTunnel()
+		l.closeLayer()
 		go l.dev.Stop()
 		s.Hub.Publish(events.Event{Type: "dev", Project: id, Data: devserver.Status{State: devserver.StateStopped}})
 	}
@@ -649,6 +664,7 @@ func (s *Server) closeLive(id string) {
 	}
 	l.mu.Unlock()
 	l.closeTunnel()
+	l.closeLayer()
 	l.dev.Stop()
 	if l.preview.Shared() {
 		if l.preview.Project() == id {

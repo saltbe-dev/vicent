@@ -108,6 +108,10 @@ func (s *Server) begin(p state.Project, prompt, title, shown string, figma bool)
 	l.run = rn
 	l.last = &lastRun{ID: rn.id, State: "running"}
 	l.mu.Unlock()
+	// What the person asks for comes before what Vicent does by itself.
+	if s.stopRepair(l) {
+		s.publishScreens(p)
+	}
 	user := agent.Message{Kind: "user", Text: shown, At: time.Now().UTC()}
 	l.addMessage(user)
 	s.Hub.Publish(events.Event{Type: "message", Project: p.ID, Data: user})

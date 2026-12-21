@@ -79,6 +79,8 @@ type screen struct {
 	Samples []string `json:"samples,omitempty"`
 	// Failed are the requests that got no usable answer.
 	Failed []failedRequest `json:"failed,omitempty"`
+	// Repairing: Vicent is looking for what this screen needs.
+	Repairing bool `json:"repairing,omitempty"`
 }
 
 // watchReport is what the watch in a page says (preview/watch.js). It
@@ -214,18 +216,33 @@ func (s *Server) screenOf(p state.Project, l *live, f project.Frame) screen {
 		still("The app is not running in Vicent now.")
 		return sc
 	}
+	l.mu.Lock()
+	sc.Repairing = l.repair != nil && l.repair.frames[f.ID]
+	note := l.note
+	tried := l.layer != nil && l.layer.HasTried(causeOf(f, h))
+	l.mu.Unlock()
 	if !known {
 		return sc
 	}
 	sc.Samples, sc.Failed = h.Samples, h.Failed
 	if h.Trouble != "" {
 		sc.Trouble = h.Trouble
-		still(h.Reason)
+		reason := h.Reason
+		switch {
+		case sc.Repairing:
+			reason += " Vicent is looking for sample data to show it with."
+		case tried && note != "":
+			reason += " " + note
+		case p.Brine != nil && causeOf(f, h) != "" && !tried && !s.repairable():
+			reason += " With Claude connected, Vicent can look for sample data to show it with."
+		}
+		still(reason)
 		return sc
 	}
-	if len(h.Samples) > 0 {
+	sc.Samples = append(sc.Samples, l.standIns(f)...)
+	if len(sc.Samples) > 0 {
 		sc.View = ViewSample
-		sc.Reason = "Sample data stands in for what the app could not get here: " + strings.Join(firstN(h.Samples, 3), ", ") + "."
+		sc.Reason = "Sample data stands in for what the app could not get here: " + strings.Join(firstN(sc.Samples, 3), ", ") + "."
 	}
 	return sc
 }
@@ -342,6 +359,14 @@ func (s *Server) probe(p state.Project, l *live, port int) {
 			continue
 		}
 		req.Header.Set("Accept", "text/html")
+		// As the preview does: a sample user's cookie (repair.go).
+		l.mu.Lock()
+		if l.layer != nil {
+			for _, c := range l.layer.Cookies {
+				req.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
+			}
+		}
+		l.mu.Unlock()
 		h := health{At: time.Now()}
 		resp, err := probeClient.Do(req)
 		switch {
@@ -362,13 +387,12 @@ func (s *Server) probe(p state.Project, l *live, port int) {
 		}
 		resp.Body.Close()
 		cancel()
-		changed = s.setHealth(l, f.ID, h) || changed
+		if s.setHealth(l, f.ID, h) {
+			changed = true
+			s.troubled(p, l, f, h)
+		}
 	}
 	if changed {
 		s.publishScreens(p)
 	}
 }
-
-// troubled is called when a frame's page is found in trouble. The repair
-// (repair.go) starts from here.
-func (s *Server) troubled(p state.Project, l *live, f project.Frame, h health) {}

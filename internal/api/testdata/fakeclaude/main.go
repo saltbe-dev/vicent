@@ -45,6 +45,34 @@ func main() {
 		look(prompt)
 		return
 	}
+	// A repair (agent.RepairPrompt): it may only read, and it answers with
+	// what the test left in the file $FAKE_REPAIR names. Every call leaves a
+	// line in "<file>.calls"; while "<file>.sleep" exists it waits to be stopped.
+	if args := strings.Join(os.Args, " "); strings.Contains(args, "--allowedTools=Read,Glob,Grep") {
+		file := os.Getenv("FAKE_REPAIR")
+		if f, err := os.OpenFile(file+".calls", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+			line, _ := json.Marshal(prompt)
+			fmt.Fprintln(f, string(line))
+			f.Close()
+		}
+		emit(map[string]any{"type": "system", "subtype": "init", "session_id": "fake-repair"})
+		if strings.Contains(args, "acceptEdits") || !strings.Contains(args, "--strict-mcp-config") || !strings.Contains(args, "Bash,Edit,MultiEdit,Write") || !strings.Contains(args, "Read(**/.env)") || strings.Contains(args, "--resume") {
+			emit(map[string]any{"type": "result", "subtype": "success", "is_error": true, "result": "UNSAFE " + args})
+			return
+		}
+		if _, err := os.Stat(file + ".sleep"); err == nil {
+			c := make(chan os.Signal, 1)
+			signal.Notify(c, os.Interrupt)
+			select {
+			case <-c:
+				os.Exit(130)
+			case <-time.After(30 * time.Second):
+			}
+		}
+		plan, _ := os.ReadFile(file)
+		emit(map[string]any{"type": "result", "subtype": "success", "result": "Here is what can stand in:\n" + string(plan), "total_cost_usd": 0.01, "session_id": "fake-repair"})
+		return
+	}
 	session := "fake-session"
 	if resume != "" {
 		session = resume

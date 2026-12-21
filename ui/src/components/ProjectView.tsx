@@ -166,6 +166,7 @@ export function ProjectView({ id }: { id: string }) {
             refreshLink();
             if (e.data === "returned") setSent("returned");
             if (e.data === "undone") setSent("");
+            if (e.data === "repaired") setRepaired((n) => n + 1);
             break;
           case "screens":
             setScreens(byId(e.data as Screen[]));
@@ -269,10 +270,34 @@ export function ProjectView({ id }: { id: string }) {
     if (selectingRef.current) tell(fid, "on");
     if (pv?.preview) frameEls.get(fid)?.contentWindow?.postMessage({ vicentWatch: "report" }, pv.preview);
   };
-  const onScreen = (fid: string, a: "again" | "live" | "still") => {
+  // After a repair the pages load again, with what now stands in.
+  const reloadFrames = () => {
+    if (!pv?.preview) return;
+    frameEls.forEach((el, fid) => {
+      const f = frames.find((x) => x.id === fid);
+      if (f) el.src = pv.preview + f.path;
+    });
+  };
+  const [repaired, setRepaired] = useState(0);
+  useEffect(() => {
+    if (repaired) reloadFrames();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repaired]);
+  const onScreen = (fid: string, a: "again" | "live" | "still" | "stop" | "nosamples") => {
     if (a === "live") setPeek((l) => [...l.filter((x) => x !== fid), fid]);
     else setPeek((l) => l.filter((x) => x !== fid));
+    if (a === "stop") {
+      api.stopRepair(id).catch(fail);
+      return;
+    }
+    if (a === "nosamples") {
+      ask({ title: "Show without sample data?", body: "Screens that need data the app cannot get here will show a picture from the session again. Your changes stay as they are.", confirm: "Show without it" }).then((yes) => {
+        if (yes) api.removeSamples(id).catch(fail);
+      });
+      return;
+    }
     if (a === "again") {
+      if (link) api.repair(id).catch(fail);
       const el = frameEls.get(fid);
       const f = frames.find((x) => x.id === fid);
       if (el && f && pv?.preview) el.src = pv.preview + f.path;

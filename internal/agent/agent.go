@@ -71,6 +71,10 @@ type Request struct {
 	// Guest is set when the project is the copy of an app from a Brine
 	// session: the agent works by that app's own rules (GuestPrompt).
 	Guest *Guest
+	// Repair makes this the run that looks for what a screen could not get
+	// (RepairPrompt): it reads the project and answers; it has no tool that
+	// changes anything, and no conversation to resume.
+	Repair bool
 	// Screen names the screen a file of the project is the page of ("" when
 	// it is none), so the chat can say "Edited the Cart screen".
 	Screen func(rel string) string
@@ -85,6 +89,10 @@ const (
 	videoDisallowed = "Bash,Read,Edit,MultiEdit,Write,Glob,Grep,TodoWrite,WebFetch,WebSearch,Task,NotebookEdit"
 	disallowed      = "Bash,WebFetch,WebSearch,Task,NotebookEdit,Edit(.git/**),Write(.git/**),MultiEdit(.git/**)"
 )
+
+// A repair reads and answers: every tool that writes, runs or reaches out
+// is refused, Vicent's own included.
+const repairDisallowed = "Bash,Edit,MultiEdit,Write,NotebookEdit,TodoWrite,WebFetch,WebSearch,Task,mcp__vicent"
 
 // guestDisallowed keeps the agent out of an app's secrets: files of
 // environment variables are never read or written, whatever a request or a
@@ -110,6 +118,18 @@ func (r *Runner) Args(req Request, mcpConfig string) []string {
 			args = append(args, "--resume", req.Session)
 		}
 		return args
+	}
+	if req.Repair {
+		return []string{
+			"-p",
+			"--output-format", "stream-json",
+			"--verbose",
+			"--disallowedTools=" + repairDisallowed + "," + guestDisallowed,
+			"--mcp-config", mcpConfig,
+			"--strict-mcp-config",
+			"--append-system-prompt", RepairPrompt,
+			"--allowedTools=Read,Glob,Grep",
+		}
 	}
 	system, denied := SystemPrompt, disallowed
 	if req.Guest != nil {

@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/saltbe-dev/vicent/internal/embed"
+	"github.com/saltbe-dev/vicent/internal/sample"
 )
 
 // PickPath serves the selector.
@@ -61,8 +62,10 @@ type Preview struct {
 	Cookie string
 
 	upstream atomic.Int64
-	srv      *http.Server
-	ln       net.Listener
+	// stand is what stands in for what the app cannot get here (SetStand).
+	stand atomic.Pointer[sample.Layer]
+	srv   *http.Server
+	ln    net.Listener
 
 	// The embedded mode's one preview (shared.go).
 	shared  bool
@@ -88,6 +91,12 @@ func (p *Preview) Origin() string { return "http://127.0.0.1:" + strconv.Itoa(p.
 
 // SetUpstream points the preview at the dev server's port (0: none).
 func (p *Preview) SetUpstream(port int) { p.upstream.Store(int64(port)) }
+
+// SetStand gives the preview a project's sample layer (nil: none): an
+// answer for a request the app failed, a cookie of a sample user. It is
+// applied here, where requests pass, and is in no file of the project. The
+// layer given is not changed afterwards: a new one takes its place.
+func (p *Preview) SetStand(l *sample.Layer) { p.stand.Store(l) }
 
 // Close stops serving.
 func (p *Preview) Close() error {
@@ -212,6 +221,13 @@ func (p *Preview) proxy(up int) http.Handler {
 				}
 			}
 			dropCookie(pr.Out.Header, p.Cookie)
+			if l := p.stand.Load(); l != nil {
+				for _, c := range l.Cookies {
+					if _, err := pr.In.Cookie(c.Name); err != nil {
+						pr.Out.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
+					}
+				}
+			}
 			// The proxy's headers are for Vicent, not for the project's code.
 			embed.StripHeaders(pr.Out.Header)
 			v := visitOf(pr.In)
@@ -268,6 +284,27 @@ func dropCookie(h http.Header, name string) {
 
 func (p *Preview) modify(resp *http.Response, up int) {
 	h := resp.Header
+	// A request for data that the app failed here gets its sample, when
+	// there is one: never a page, never a request that worked.
+	if l := p.stand.Load(); l != nil && sample.Failed(resp.StatusCode) && !navigation(resp.Request) {
+		if a, ok := sample.Match(l.Answers, resp.Request.Method, resp.Request.URL.Path); ok {
+			resp.Body.Close()
+			body := a.Body
+			if resp.Request.Method == http.MethodHead {
+				body = ""
+			}
+			resp.Body = io.NopCloser(strings.NewReader(body))
+			resp.StatusCode, resp.Status = a.Status, strconv.Itoa(a.Status)+" "+http.StatusText(a.Status)
+			resp.ContentLength = int64(len(a.Body))
+			for _, k := range []string{"Content-Encoding", "Transfer-Encoding", "Etag", "Last-Modified", "Www-Authenticate", "Set-Cookie", "Location"} {
+				h.Del(k)
+			}
+			h.Set("Content-Type", a.Type)
+			h.Set("Content-Length", strconv.Itoa(len(a.Body)))
+			h.Set("Cache-Control", "no-store")
+			h.Set(sample.Header, "1")
+		}
+	}
 	if loc := h.Get("Location"); loc != "" {
 		h.Set("Location", rewriteLocation(loc, up))
 	}

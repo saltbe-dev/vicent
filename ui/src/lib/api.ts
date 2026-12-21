@@ -213,6 +213,10 @@ export const api = {
   components: (id: string) => call<{ components: Component[] }>("GET", `/api/projects/${id}/components`),
   /** What the watch in a frame's page said: the daemon decides how the frame is shown. */
   health: (id: string, fid: string, report: unknown) => call<{ screen?: Screen }>("POST", `/api/projects/${id}/frames/${fid}/health`, report),
+  /** Lets Vicent look for sample data again, for screens it already tried. */
+  repair: (id: string) => call<{ ok: boolean }>("POST", `/api/projects/${id}/repair`),
+  stopRepair: (id: string) => call<{ ok: boolean }>("POST", `/api/projects/${id}/repair/cancel`),
+  removeSamples: (id: string) => call<{ ok: boolean }>("DELETE", `/api/projects/${id}/samples`),
   screens: (id: string) => call<{ screens: Screen[] }>("GET", `/api/projects/${id}/screens`),
   undo: (id: string, commit: string) => call<{ commit: string }>("POST", `/api/projects/${id}/undo`, { commit }),
 };

@@ -68,7 +68,10 @@ func freeAddr(t *testing.T) string {
 	return l.Addr().String()
 }
 
-func startEmbedded(t *testing.T) *embedded {
+func startEmbedded(t *testing.T) *embedded { return startEmbeddedWith(t) }
+
+// startEmbeddedWith starts it with more in its environment.
+func startEmbeddedWith(t *testing.T, env ...string) *embedded {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
@@ -94,6 +97,7 @@ func startEmbedded(t *testing.T) *embedded {
 		"VICENT_CLAUDE_BIN="+filepath.Join(bin, "claude"),
 		"FAKEDEV="+filepath.Join(bin, "fakedev"),
 		"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com")
+	cmd.Env = append(cmd.Env, env...)
 	cmd.Stdout, cmd.Stderr = e.logs, e.logs
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
