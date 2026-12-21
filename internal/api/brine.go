@@ -69,6 +69,7 @@ func (s *Server) bridge() http.Handler {
 	mux.HandleFunc("POST "+BridgePath+"/projects/{id}/ask", s.bridgeAsk)
 	mux.HandleFunc("POST "+BridgePath+"/projects/{id}/cancel", s.cancel)
 	mux.HandleFunc("GET "+BridgePath+"/projects/{id}/frames/{fid}/shot", s.bridgeShot)
+	mux.HandleFunc("PUT "+BridgePath+"/projects/{id}/frames/{fid}/still", s.bridgeStill)
 	mux.HandleFunc("GET "+BridgePath+"/projects/{id}/tunnel", s.bridgeTunnel)
 	mux.HandleFunc("POST "+BridgePath+"/projects/{id}/env", s.bridgeEnv)
 	mux.HandleFunc("DELETE "+BridgePath+"/projects/{id}/env", s.bridgeEnv)
@@ -450,14 +451,22 @@ func (s *Server) bridgeNew(ctx context.Context, root string, m bridgeMeta, bundl
 	return p, nil
 }
 
-// takeStills keeps the pictures of the screens that came with a copy.
+// takeStills keeps the pictures of the screens that came with a copy. The
+// pictures of screens that stay are kept until new ones come; those of
+// screens the project no longer has go.
 func (s *Server) takeStills(p state.Project, x sent) {
-	if x.stills == "" {
-		return
+	if x.stills != "" {
+		if _, err := s.keepStills(p.ID, x.stills, x.meta.Paths); err != nil && s.Log != nil {
+			s.Log.Info("the pictures of the screens were not kept", "project", p.ID, "reason", err.Error())
+		}
 	}
-	if _, err := s.keepStills(p.ID, x.stills, x.meta.Paths); err != nil && s.Log != nil {
-		s.Log.Info("the pictures of the screens were not kept", "project", p.ID, "reason", err.Error())
+	routes := append([]string{}, x.meta.Paths...)
+	if cfg, err := project.Load(p.Dir); err == nil {
+		for _, f := range cfg.Frames {
+			routes = append(routes, f.Path)
+		}
 	}
+	s.pruneStills(p.ID, routes)
 }
 
 // bridgeUpdate brings the project a session already has to the session's

@@ -153,6 +153,7 @@ browser never reaches it; Brine's proxy answers 404 to one too). Errors are JSON
 | `POST .../ask {text, frame}` | 202 `{"run":{id,state:"running",reply:""}}`; 409 `busy` |
 | `POST .../cancel` | stops the request |
 | `GET .../frames/{fid}/shot` | `image/png` of the frame, now |
+| `PUT .../frames/{fid}/still` | body `image/png` (at most 8 MiB): the still of a frame added later (computer's or phone's by the frame's width). 204; 415 not a PNG, 413 too large, 404 no such frame |
 | `GET .../tunnel` | WebSocket: the session's ports (below) |
 | `POST .../env {vars}`, `DELETE .../env` | the app's settings, lent and taken back (below) |
 | `PUT /api/brine/clis {clis}` | the AI CLIs (below), at start and on every change |
@@ -342,7 +343,9 @@ A frame of a session's app is shown by the first of these that works, and says w
    from entry name to path. Each at most 8 MiB, all at most 20 MiB. A frame shows the one
    closest to its width while the app starts, and when nothing above works. A change asked
    on a still still goes to the agent; the frame says it cannot show the result live yet,
-   with "Try again".
+   with "Try again". A frame added later (`still: false` in the project's state) gets its
+   picture with `PUT .../frames/{fid}/still`. When the session's code comes again, the
+   stills of the frames that stay are kept until new ones come.
 
 Without Claude, step 3 does not run and the frame says what it would do; steps 1, 2 and 4
 need no Claude.

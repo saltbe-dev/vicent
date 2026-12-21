@@ -743,6 +743,42 @@ func TestBridgeStills(t *testing.T) {
 	if sc["cart"].View == "still" || sc["cart"].Reason == "" {
 		t.Errorf("a screen with no picture says why, and does not claim one: %+v", sc["cart"])
 	}
+	// A frame with no picture gets one from Brine later; only a PNG is taken.
+	put := func(fid string, b []byte) int {
+		resp, _ := e.bridge("PUT", "/api/brine/projects/"+o.ID+"/frames/"+fid+"/still", bytes.NewReader(b), "image/png")
+		return resp.StatusCode
+	}
+	if c := put("cart", []byte("<html>")); c != http.StatusUnsupportedMediaType {
+		t.Errorf("a still that is not a PNG: %d", c)
+	}
+	if c := put("nope", png); c != http.StatusNotFound {
+		t.Errorf("a still for no frame: %d", c)
+	}
+	if c := put("cart", bytes.Repeat(png, 2<<20)); c != http.StatusRequestEntityTooLarge {
+		t.Errorf("a still too large: %d", c)
+	}
+	if c := put("cart", with('c')); c != http.StatusNoContent {
+		t.Fatalf("a still for a frame added later: %d", c)
+	}
+	if !e.screens(o.ID)["cart"].Still {
+		t.Error("the frame does not say it has a picture now")
+	}
+	// The session's code again, with a picture of "/" only: the pictures of
+	// the frames that stay are kept until new ones come (/none's frame stays
+	// too, though the session no longer names it).
+	meta["paths"] = []string{"/", "/login", "/cart"}
+	if code, o2 := e.sendWith(meta, bundle, map[string]string{"stills": stillsZip(t, map[string][]byte{"0.png": with('h')})}); code != http.StatusOK {
+		t.Fatalf("again: %d %+v", code, o2)
+	}
+	if _, body := e.req("GET", e.ui, "/api/projects/"+o.ID+"/frames/login/still", nil, nil); body != string(png)+"2" {
+		t.Errorf("the picture of a screen that stays was lost: %q", body)
+	}
+	if _, body := e.req("GET", e.ui, "/api/projects/"+o.ID+"/frames/home/still", nil, nil); body != string(png)+"h" {
+		t.Errorf("the new picture of /: %q", body)
+	}
+	if n, _ := filepath.Glob(filepath.Join(e.data, "stills", o.ID, "*.png")); len(n) != 5 {
+		t.Errorf("pictures kept after the session's code came again: %v", n)
+	}
 	// Nothing of this is in the project: it has no changes to send.
 	if st := e.state(o.ID); st.Unsent.Files != 0 {
 		t.Errorf("unsent: %+v", st.Unsent)

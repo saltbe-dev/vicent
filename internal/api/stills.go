@@ -99,9 +99,6 @@ func (s *Server) keepStills(id, file string, routes []string) (int, error) {
 		known[r] = true
 	}
 	dir := s.stillsDir(id)
-	if err := os.RemoveAll(dir); err != nil {
-		return 0, err
-	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return 0, err
 	}
@@ -140,6 +137,66 @@ func (s *Server) keepStills(id, file string, routes []string) (int, error) {
 		kept++
 	}
 	return kept, nil
+}
+
+// pruneStills removes the pictures of every route but these.
+func (s *Server) pruneStills(id string, routes []string) {
+	keep := map[string]bool{}
+	for _, r := range routes {
+		for _, ph := range []bool{false, true} {
+			keep[filepath.Base(s.stillFile(id, r, ph))] = true
+		}
+	}
+	files, _ := os.ReadDir(s.stillsDir(id))
+	for _, f := range files {
+		if !keep[f.Name()] {
+			_ = os.Remove(filepath.Join(s.stillsDir(id), f.Name()))
+		}
+	}
+}
+
+// bridgeStill: PUT /api/brine/projects/{id}/frames/{fid}/still, a PNG of
+// a frame's screen as the session shows it, for a frame added after the
+// copy was opened. The frame's width says whether it is the phone's picture.
+func (s *Server) bridgeStill(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.linked(w, r)
+	if !ok {
+		return
+	}
+	cfg, err := project.Load(p.Dir)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	i := cfg.Find(r.PathValue("fid"))
+	if i < 0 {
+		s.fail(w, project.ErrNoFrame)
+		return
+	}
+	b, err := io.ReadAll(io.LimitReader(r.Body, maxStill+1))
+	switch {
+	case err != nil:
+		coded(w, http.StatusBadRequest, "bad-request", "The picture did not arrive whole.")
+		return
+	case len(b) > maxStill:
+		coded(w, http.StatusRequestEntityTooLarge, "too-large", "The picture is larger than "+sizeWords(maxStill)+".")
+		return
+	case !bytes.HasPrefix(b, pngMagic):
+		coded(w, http.StatusUnsupportedMediaType, "not-png", "The picture must be a PNG.")
+		return
+	}
+	f := cfg.Frames[i]
+	if err := os.MkdirAll(s.stillsDir(p.ID), 0o700); err != nil {
+		s.fail(w, err)
+		return
+	}
+	phone := f.Width > 0 && f.Width < phoneBelow
+	if err := os.WriteFile(s.stillFile(p.ID, f.Path, phone), b, 0o600); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.publishScreens(p)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func readSmall(f *zip.File) []byte {
