@@ -56,5 +56,11 @@ pnpm -C ui typecheck && pnpm -C ui test && pnpm -C ui build
 ```
 
 The UI's shared pieces are in `ui/src/index.css` (`.btn`, `.input`, `.card`, `.field-box`,
-the 44 px rules) and `ui/src/components` (`Modal`, `Dialogs`, `Logo`). Use them before
-writing new ones.
+the 44 px rules) and `ui/src/components` (`Modal`, `Dialogs`, `Logo`, `Markdown` for what
+the agent writes, `Sending` for files sent with progress and Cancel, `Needs` for what is
+missing where Vicent runs). Use them before writing new ones.
+
+Vicent also runs inside Brine, in a frame of Brine's page:
+[docs/brine-embed.md](docs/brine-embed.md) is the contract. A screen is walked there too
+(`embed().embedded` in `ui/src/lib/embed.ts`): no paths shown, nothing at the bottom of a
+phone. `scripts/build-linux.sh` makes the Linux release Brine installs.

@@ -114,6 +114,19 @@ compares it with the page.
 `VICENT_FFMPEG` (ffmpeg, with ffprobe next to it) turns on the video tests, which make
 their own clips.
 
+### The Linux release
+
+```sh
+scripts/build-linux.sh 0.6.0                # dist/vicent_0.6.0_linux_{amd64,arm64}.tar.gz, SHA256SUMS
+```
+
+Each archive has `vicent` (with the UI inside), its `LICENSE`, and a static `ffmpeg` and
+`ffprobe` built from source by `scripts/build-ffmpeg.sh`, with `LICENSE.ffmpeg`; the source
+they were built from lands in `dist/` too, to publish with them. A tag `v*` runs the tests
+and publishes all of it to the GitHub Release (`.github/workflows/release.yml`). This is
+what Brine installs to show Vicent in its own page:
+[docs/brine-embed.md](docs/brine-embed.md).
+
 ## Layout
 
 ```
