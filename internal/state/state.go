@@ -48,6 +48,16 @@ type Brine struct {
 	Missing []string `json:"missing,omitempty"`
 	// Returned is when the person last accepted Vicent's changes there.
 	Returned time.Time `json:"returned,omitzero"`
+	// Accepted are the acceptances since the copy last came, oldest first:
+	// what was accepted and what the base was before, so that one undone
+	// in the session can be undone here.
+	Accepted []Accepted `json:"accepted,omitempty"`
+}
+
+// Accepted is one acceptance of Vicent's changes in the session.
+type Accepted struct {
+	Head   string `json:"head"`
+	Before string `json:"before"`
 }
 
 // Repo is the folder git runs in for the project.

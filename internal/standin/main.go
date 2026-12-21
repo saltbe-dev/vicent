@@ -173,23 +173,39 @@ func stills(a app) []byte {
 	}
 	defer os.RemoveAll(tmp)
 	sh := &shot.Shooter{TempDir: tmp, NoSandbox: os.Getenv("VICENT_BROWSER_NO_SANDBOX") == "1"}
-	list := make([]shot.Frame, len(a.Paths))
-	for i, p := range a.Paths {
-		list[i] = shot.Frame{ID: strconv.Itoa(i), Path: p, Width: 1440, Height: 900}
+	// As Brine does: <n>.png at 1280×800, <n>-phone.png at 390×844, and
+	// paths.json from entry name to path; at most 5 paths.
+	paths := a.Paths
+	if len(paths) > 5 {
+		paths = paths[:5]
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	var list []shot.Frame
+	names := map[string]string{}
+	for i, p := range paths {
+		list = append(list,
+			shot.Frame{ID: strconv.Itoa(i) + ".png", Path: p, Width: 1280, Height: 800},
+			shot.Frame{ID: strconv.Itoa(i) + "-phone.png", Path: p, Width: 390, Height: 844})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	got, err := sh.Shoot(ctx, a.Preview, list)
-	if err != nil {
+	if err != nil || len(got) == 0 {
 		log.Printf("no pictures of %s: %v", a.Name, err)
 		return nil
 	}
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	for i, g := range got {
-		w, _ := zw.Create(strconv.Itoa(i) + ".png")
-		_, _ = w.Write(g.PNG)
+	where := map[string]string{}
+	for _, f := range list {
+		where[f.ID] = f.Path
 	}
+	for _, g := range got {
+		w, _ := zw.CreateHeader(&zip.FileHeader{Name: g.ID, Method: zip.Store})
+		_, _ = w.Write(g.PNG)
+		names[g.ID] = where[g.ID]
+	}
+	w, _ := zw.Create("paths.json")
+	_ = json.NewEncoder(w).Encode(names)
 	_ = zw.Close()
 	return buf.Bytes()
 }

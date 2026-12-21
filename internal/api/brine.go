@@ -61,6 +61,7 @@ func (s *Server) bridge() http.Handler {
 	mux.HandleFunc("GET "+BridgePath+"/projects/{id}", s.bridgeStatus)
 	mux.HandleFunc("GET "+BridgePath+"/projects/{id}/bundle", s.bridgeBundle)
 	mux.HandleFunc("POST "+BridgePath+"/projects/{id}/returned", s.bridgeReturned)
+	mux.HandleFunc("POST "+BridgePath+"/projects/{id}/undone", s.bridgeUndone)
 	mux.HandleFunc("POST "+BridgePath+"/projects/{id}/frames", s.bridgeFrame)
 	mux.HandleFunc("POST "+BridgePath+"/projects/{id}/ask", s.bridgeAsk)
 	mux.HandleFunc("POST "+BridgePath+"/projects/{id}/cancel", s.cancel)
@@ -121,9 +122,6 @@ type bridgeMeta struct {
 	Paths   []string `json:"paths"`
 	Missing []string `json:"missing"`
 	Replace bool     `json:"replace"`
-	// Stills names, per path, the picture of that screen in the part
-	// "stills", when the zip's own names do not say.
-	Stills map[string]string `json:"stills"`
 }
 
 var (
@@ -234,7 +232,7 @@ func (s *Server) readBridge(w http.ResponseWriter, r *http.Request) (sent, error
 	if mt != "multipart/form-data" {
 		return x, errors.New("send the parts meta (JSON), then bundle")
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, MaxBundle+MaxStills+maxMeta+8192)
+	r.Body = http.MaxBytesReader(w, r.Body, MaxBundle+MaxStills+maxMeta+(2<<20))
 	mr, err := r.MultipartReader()
 	if err != nil {
 		return x, err
@@ -292,7 +290,7 @@ func (s *Server) readBridge(w http.ResponseWriter, r *http.Request) (sent, error
 			}
 		case name == "stills" && x.stills == "":
 			// Pictures that are too large are left out; the copy still opens.
-			if x.stills, err = save(part, "stills-*", MaxStills); err != nil && !errors.Is(err, errTooBig) {
+			if x.stills, err = save(part, "stills-*", MaxStills+(1<<20)); err != nil && !errors.Is(err, errTooBig) {
 				return x, err
 			}
 		}
@@ -454,7 +452,7 @@ func (s *Server) takeStills(p state.Project, x sent) {
 	if x.stills == "" {
 		return
 	}
-	if _, err := s.keepStills(p.ID, x.stills, x.meta.Paths, x.meta.Stills); err != nil && s.Log != nil {
+	if _, err := s.keepStills(p.ID, x.stills, x.meta.Paths); err != nil && s.Log != nil {
 		s.Log.Info("the pictures of the screens were not kept", "project", p.ID, "reason", err.Error())
 	}
 }
@@ -541,6 +539,7 @@ func (s *Server) bridgeUpdate(ctx context.Context, w http.ResponseWriter, p stat
 	}
 	_ = s.Store.SetBrine(p.ID, func(b *state.Brine) {
 		b.Base, b.Missing = m.Base, m.Missing
+		b.Accepted = nil // the copy is the session's code again
 		if m.Session != "" {
 			b.Session = m.Session
 		}
@@ -784,12 +783,74 @@ func (s *Server) bridgeReturned(w http.ResponseWriter, r *http.Request) {
 		bridgeFail(w, err)
 		return
 	}
-	if err := s.Store.SetBrine(p.ID, func(b *state.Brine) { b.Base, b.Returned = in.Head, time.Now().UTC() }); err != nil {
+	if err := s.Store.SetBrine(p.ID, func(b *state.Brine) {
+		if b.Base != in.Head {
+			b.Accepted = append(b.Accepted, state.Accepted{Head: in.Head, Before: b.Base})
+			if len(b.Accepted) > maxAccepted {
+				b.Accepted = b.Accepted[len(b.Accepted)-maxAccepted:]
+			}
+		}
+		b.Base, b.Returned = in.Head, time.Now().UTC()
+	}); err != nil {
 		s.fail(w, err)
 		return
 	}
 	s.Hub.Publish(events.Event{Type: "brine", Project: p.ID, Data: "returned"})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "base": in.Head})
+}
+
+// maxAccepted is how many acceptances back one can still be undone.
+const maxAccepted = 32
+
+// bridgeUndone is told that the person undid, in the session, an
+// acceptance of Vicent's changes: the base goes back to what it was before
+// it, so those changes (and any accepted after them) count as not sent, and
+// can be sent again.
+func (s *Server) bridgeUndone(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.linked(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Head string `json:"head"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if err := gitOK(p); err != nil {
+		s.fail(w, err)
+		return
+	}
+	unlock := lockProject(p.ID)
+	defer unlock()
+	at := -1
+	for i, a := range p.Brine.Accepted {
+		if a.Head == in.Head {
+			at = i
+		}
+	}
+	if at < 0 || !gitx.IsCommit(in.Head) {
+		coded(w, http.StatusConflict, "not-returned", "head is not an acceptance Vicent knows of for this project since the copy last came.")
+		return
+	}
+	before := p.Brine.Accepted[at].Before
+	if err := gitx.SetBase(r.Context(), p.Repo(), before); err != nil {
+		bridgeFail(w, err)
+		return
+	}
+	if err := s.Store.SetBrine(p.ID, func(b *state.Brine) {
+		b.Base = before
+		b.Accepted = b.Accepted[:min(at, len(b.Accepted))]
+		if len(b.Accepted) == 0 {
+			b.Returned = time.Time{}
+		}
+	}); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.Hub.Publish(events.Event{Type: "brine", Project: p.ID, Data: "undone"})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "base": before})
 }
 
 // bridgeFrame finds the frame that shows a screen of the app, or adds it.

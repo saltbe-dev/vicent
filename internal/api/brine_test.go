@@ -392,6 +392,27 @@ func TestBridgeThereAndBack(t *testing.T) {
 		t.Errorf("bundle with nothing new: %d", resp.StatusCode)
 	}
 
+	// The person undid that acceptance in the session: the changes count
+	// as not sent again, and the same bundle can go once more.
+	if code := e.bridgeJSON("POST", "/api/brine/projects/"+o.ID+"/undone", map[string]string{"head": strings.Repeat("a", 40)}, nil); code != http.StatusConflict {
+		t.Errorf("undone, an acceptance of nobody: %d", code)
+	}
+	if code := e.bridgeJSON("POST", "/api/brine/projects/"+o.ID+"/undone", map[string]string{"head": head}, nil); code != 200 {
+		t.Fatalf("undone: %d", code)
+	}
+	if again := e.state(o.ID); again.Base != base || again.Unsent.Files == 0 {
+		t.Errorf("after undone: %+v", again)
+	}
+	if resp, _ := e.bridge("GET", "/api/brine/projects/"+o.ID+"/bundle", nil, ""); resp.StatusCode != 200 || resp.Header.Get("X-Vicent-Head") != head || resp.Header.Get("X-Vicent-Base") != base {
+		t.Errorf("the bundle after undone: %d", resp.StatusCode)
+	}
+	if code := e.bridgeJSON("POST", "/api/brine/projects/"+o.ID+"/undone", map[string]string{"head": head}, nil); code != http.StatusConflict {
+		t.Errorf("undone twice: %d", code)
+	}
+	if code := e.bridgeJSON("POST", "/api/brine/projects/"+o.ID+"/returned", map[string]string{"head": head}, nil); code != 200 {
+		t.Fatalf("returned again: %d", code)
+	}
+
 	// Opened again with nothing unsent: the copy becomes the session's code.
 	code, o3 := e.send(meta2, bundle2)
 	if code != 200 || o3.ID != o.ID {
@@ -665,12 +686,18 @@ func TestBridgeStills(t *testing.T) {
 		"package.json": `{"name":"app","private":true,"scripts":{"dev":"exec \"$FAKEDEV\""},"dependencies":{"vicent-no-such-package-xyz":"file:./nowhere.tgz"}}` + "\n",
 	})
 	base, bundle := s.snapshot()
-	png := append([]byte("\x89PNG\r\n\x1a\n"), []byte("a picture")...)
+	png := []byte("\x89PNG\r\n\x1a\na picture")
+	with := func(c byte) []byte { return append([]byte(string(png)), c) }
 	stills := stillsZip(t, map[string][]byte{
 		"0.png":        png,
-		"login.png":    append(png, '2'),
+		"1-phone.png":  with('p'),
+		"7.png":        with('2'), // paths.json says which screen
 		"2.png":        []byte("<html>not a picture</html>"),
+		"3-phone.png":  with('n'),
+		"8.png":        png, // of a path that is not a screen of this copy
+		"login.png":    png, // not a name of the contract
 		"../../up.png": png,
+		"paths.json":   []byte(`{"0.png":"/","1-phone.png":"/login","7.png":"/login","3-phone.png":"/none","8.png":"/elsewhere"}`),
 	})
 	meta := map[string]any{"link": "still:/", "name": "Stills", "base": base, "paths": []string{"/", "/login", "/cart", "/none"}}
 	code, o := e.sendWith(meta, bundle, map[string]string{"stills": stills})
@@ -678,13 +705,20 @@ func TestBridgeStills(t *testing.T) {
 		t.Fatalf("open: %d %+v", code, o)
 	}
 	sc := e.screens(o.ID)
-	if !sc["home"].Still || !sc["login"].Still || sc["cart"].Still || sc["none"].Still {
+	if !sc["home"].Still || !sc["login"].Still || sc["cart"].Still || !sc["none"].Still {
 		t.Fatalf("which screens have a picture: %+v", sc)
 	}
 	// The page gets the picture, and only where there is one.
 	resp, body := e.req("GET", e.ui, "/api/projects/"+o.ID+"/frames/login/still", nil, nil)
 	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/png" || body != string(png)+"2" {
-		t.Errorf("the still of /login: %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+		t.Errorf("the still of /login: %d %s %q", resp.StatusCode, resp.Header.Get("Content-Type"), body)
+	}
+	// A frame as wide as a computer gets the computer's picture; with only the phone's, that one.
+	if _, body := e.req("GET", e.ui, "/api/projects/"+o.ID+"/frames/none/still", nil, nil); body != string(png)+"n" {
+		t.Errorf("the only picture of /none was not served")
+	}
+	if n, _ := filepath.Glob(filepath.Join(e.data, "stills", o.ID, "*.png")); len(n) != 4 {
+		t.Errorf("pictures kept: %v", n)
 	}
 	if resp, _ := e.req("GET", e.ui, "/api/projects/"+o.ID+"/frames/cart/still", nil, nil); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("a still that is not a picture: %d", resp.StatusCode)

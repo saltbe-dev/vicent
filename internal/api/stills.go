@@ -9,7 +9,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -24,11 +23,20 @@ import (
 // here yet, and when the screen cannot be shown live. Stills are Vicent's
 // own files, next to its state: never in the project.
 
+// The part "stills" is a zip with, for the path at place n of meta.paths,
+// "<n>.png" (1280×800) and "<n>-phone.png" (390×844), either or both, and
+// "paths.json": an object from entry name to path, which is believed over
+// the number when it is there.
+
 // Limits of what comes as stills.
 const (
-	MaxStills    = 64 << 20 // the zip
-	maxStill     = 16 << 20 // one picture
-	maxStillList = 48
+	MaxStills    = 20 << 20 // every picture together, and so the zip
+	maxStill     = 8 << 20  // one picture
+	maxStillList = 64       // entries in the zip
+	phoneSuffix  = "-phone"
+	// A frame narrower than this is nearer to the phone's picture (390)
+	// than to the computer's (1280).
+	phoneBelow = (390 + 1280) / 2
 )
 
 var pngMagic = []byte("\x89PNG\r\n\x1a\n")
@@ -37,70 +45,58 @@ func (s *Server) stillsDir(id string) string {
 	return filepath.Join(filepath.Dir(s.Home), "stills", id)
 }
 
-// stillFile is where the still of a route is kept.
-func (s *Server) stillFile(id, route string) string {
+// stillFile is where the still of a route is kept: the computer's, or the phone's.
+func (s *Server) stillFile(id, route string, phone bool) string {
 	h := sha256.Sum256([]byte(route))
-	return filepath.Join(s.stillsDir(id), hex.EncodeToString(h[:12])+".png")
+	name := hex.EncodeToString(h[:12])
+	if phone {
+		name += phoneSuffix
+	}
+	return filepath.Join(s.stillsDir(id), name+".png")
 }
 
-func (s *Server) hasStill(id, route string) bool {
+// stillFor is the picture of a route closest to a frame of that width, or "".
+func (s *Server) stillFor(id, route string, width int) string {
 	if s.Home == "" {
-		return false
+		return ""
 	}
-	st, err := os.Stat(s.stillFile(id, route))
-	return err == nil && st.Mode().IsRegular()
+	phone := width > 0 && width < phoneBelow
+	for _, ph := range []bool{phone, !phone} {
+		f := s.stillFile(id, route, ph)
+		if st, err := os.Stat(f); err == nil && st.Mode().IsRegular() {
+			return f
+		}
+	}
+	return ""
 }
 
-// stillNames are the names a route's picture may have in the zip, when
-// the zip does not say (stills.json): its place among the paths, or the
-// route itself as a file's name.
-func stillNames(route string, index int) []string {
-	names := []string{strconv.Itoa(index) + ".png", url.PathEscape(route) + ".png", url.QueryEscape(route) + ".png"}
-	plain := strings.Trim(route, "/")
-	if plain == "" {
-		return append(names, "index.png", "_.png", "root.png", "home.png")
-	}
-	return append(names, plain+".png", plain+"/index.png", strings.ReplaceAll(plain, "/", "_")+".png", strings.ReplaceAll(plain, "/", "-")+".png")
-}
+func (s *Server) hasStill(id, route string) bool { return s.stillFor(id, route, 0) != "" }
 
-// keepStills reads the zip a session sent and keeps one picture per route
-// it has one for. A picture that is not a PNG, or too large, is left out;
-// a broken zip keeps nothing. It answers how many it kept.
-func (s *Server) keepStills(id, file string, routes []string, named map[string]string) (int, error) {
+// keepStills reads the zip a session sent and keeps the pictures of the
+// routes it has them for. A picture that is not a PNG, or too large, is
+// left out; a broken zip keeps nothing. It answers how many it kept.
+func (s *Server) keepStills(id, file string, routes []string) (int, error) {
 	zr, err := zip.OpenReader(file)
 	if err != nil {
 		return 0, errors.New("the pictures of the screens are not a zip Vicent can read")
 	}
 	defer zr.Close()
-	if len(zr.File) > maxStillList*4 {
+	if len(zr.File) > maxStillList {
 		return 0, errors.New("too many pictures of screens")
 	}
 	byName := map[string]*zip.File{}
 	for _, f := range zr.File {
 		if !f.FileInfo().IsDir() {
-			byName[strings.TrimPrefix(f.Name, "./")] = f
+			byName[f.Name] = f
 		}
 	}
-	read := func(f *zip.File) []byte {
-		if f == nil || f.UncompressedSize64 > maxStill {
-			return nil
-		}
-		rc, err := f.Open()
-		if err != nil {
-			return nil
-		}
-		defer rc.Close()
-		b, err := io.ReadAll(io.LimitReader(rc, maxStill+1))
-		if err != nil || len(b) > maxStill || !bytes.HasPrefix(b, pngMagic) {
-			return nil
-		}
-		return b
+	named := map[string]string{}
+	if b := readSmall(byName["paths.json"]); b != nil {
+		_ = json.Unmarshal(b, &named)
 	}
-	if named == nil {
-		named = map[string]string{}
-		if b := readSmall(byName["stills.json"]); b != nil {
-			_ = json.Unmarshal(b, &named)
-		}
+	known := map[string]bool{}
+	for _, r := range routes {
+		known[r] = true
 	}
 	dir := s.stillsDir(id)
 	if err := os.RemoveAll(dir); err != nil {
@@ -109,24 +105,39 @@ func (s *Server) keepStills(id, file string, routes []string, named map[string]s
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return 0, err
 	}
-	kept := 0
-	for i, route := range routes {
-		if i >= maxStillList {
-			break
+	kept, room := 0, int64(MaxStills)
+	for name, f := range byName {
+		stem, ok := strings.CutSuffix(name, ".png")
+		if !ok {
+			continue
 		}
-		names := stillNames(route, i)
-		if n := named[route]; n != "" {
-			names = []string{n}
+		stem, phone := strings.CutSuffix(stem, phoneSuffix)
+		n, err := strconv.Atoi(stem)
+		if err != nil || n < 0 || strconv.Itoa(n) != stem {
+			continue
 		}
-		for _, n := range names {
-			if b := read(byName[n]); b != nil {
-				if err := os.WriteFile(s.stillFile(id, route), b, 0o600); err != nil {
-					return kept, err
-				}
-				kept++
-				break
-			}
+		route, said := named[name]
+		if !said && n < len(routes) {
+			route, said = routes[n], true
 		}
+		// Only a screen of this copy has a picture here.
+		if !said || !known[route] || f.UncompressedSize64 > maxStill {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			continue
+		}
+		b, err := io.ReadAll(io.LimitReader(rc, maxStill+1))
+		rc.Close()
+		if err != nil || len(b) > maxStill || int64(len(b)) > room || !bytes.HasPrefix(b, pngMagic) {
+			continue
+		}
+		if err := os.WriteFile(s.stillFile(id, route, phone), b, 0o600); err != nil {
+			return kept, err
+		}
+		room -= int64(len(b))
+		kept++
 	}
 	return kept, nil
 }
@@ -157,11 +168,15 @@ func (s *Server) still(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	i := cfg.Find(r.PathValue("fid"))
-	if i < 0 || !s.hasStill(p.ID, cfg.Frames[i].Path) {
+	file := ""
+	if i >= 0 {
+		file = s.stillFor(p.ID, cfg.Frames[i].Path, cfg.Frames[i].Width)
+	}
+	if file == "" {
 		s.fail(w, project.ErrNoFrame)
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	http.ServeFile(w, r, s.stillFile(p.ID, cfg.Frames[i].Path))
+	http.ServeFile(w, r, file)
 }
