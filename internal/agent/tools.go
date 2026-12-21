@@ -91,6 +91,18 @@ func describeTool(name string, input json.RawMessage, dir string, screen func(re
 			return "Reframed the video", detail
 		case "export_video":
 			return "Exported the video", detail
+		case "list_references":
+			return "Looked through the repo", detail
+		case "search_references":
+			return "Searched the repo", join(t, str("pattern"))
+		case "read_reference_file":
+			return "Read " + path.Base(str("path")) + " in the repo", join(t, str("path"))
+		case "copy_reference_asset":
+			return "Copied " + path.Base(str("path")) + " from the repo", join(t, str("path"))
+		case "save_brand_sheet":
+			return "Made the brand sheet", t
+		case "offer_reference":
+			return "Asked for the brand's repo", t
 		}
 		return "Used Vicent's tools", detail
 	}

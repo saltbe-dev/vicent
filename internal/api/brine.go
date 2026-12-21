@@ -59,6 +59,8 @@ func (s *Server) bridge() http.Handler {
 	})
 	mux.HandleFunc("POST "+BridgePath+"/projects", s.bridgeOpen)
 	mux.HandleFunc("PUT "+BridgePath+"/clis", s.bridgeCLIs)
+	mux.HandleFunc("PUT "+BridgePath+"/projects/{id}/references/{ref}", s.bridgeRef)
+	mux.HandleFunc("DELETE "+BridgePath+"/projects/{id}/references/{ref}", s.bridgeRemoveRef)
 	mux.HandleFunc("GET "+BridgePath+"/projects/{id}", s.bridgeStatus)
 	mux.HandleFunc("GET "+BridgePath+"/projects/{id}/bundle", s.bridgeBundle)
 	mux.HandleFunc("POST "+BridgePath+"/projects/{id}/returned", s.bridgeReturned)

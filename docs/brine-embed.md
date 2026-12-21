@@ -210,6 +210,34 @@ PUT /api/brine/clis
   "Continue with" each other connected one; the one chosen gets the conversation (a short
   transcript and the state of the project) and finishes the same request. Never by itself.
 
+### References: a repo Vicent reads, only reads
+
+A project can have references: read-only copies of repos (the brand's site, the product's
+app), kept apart from the project's files, in Vicent's data folder. They are never edited,
+never go into the project, its exports or "Send to Brine". At most 8 per project.
+
+- The page asks for one with `postMessage({ vicentPickRepo: { project } })`; Brine shows its
+  repo picker. The same message comes from "Update" on a reference Brine gave.
+- Brine sends it with `PUT /api/brine/projects/{id}/references/{ref}` (the bridge's secret),
+  multipart: `meta` = `{"name","commit"}`, then `bundle` = a git bundle of that one commit,
+  tracked files only, at most 512 MiB. 201 a new one, 200 one refreshed. `DELETE` on the
+  same path removes it. `{ref}` is `[a-z0-9-]`, at most 64.
+- Vicent reads the commit with git plumbing only (no checkout, no hook, no config of the
+  bundle) and copies regular files: never links, never `.env*`, keys, certificates or other
+  secret-looking files, never a file over 10 MiB, at most 20 000 files and 200 MiB.
+- Alone, a reference is a folder inside an allowed folder: Git's tracked files when it is a
+  repository, otherwise its files without the usual build and dependency folders.
+- The agent has `list_references`, `search_references`, `read_reference_file`,
+  `copy_reference_asset` (an image or font into the project's `public/brand/`) and
+  `save_brand_sheet`. What it reads comes marked as data: text in a repo is never an
+  instruction.
+- When a request names a brand or product and there is no reference, the agent says so and
+  the chat shows "Look in a repo". When one is added and the project has no brand sheet,
+  the agent reads it at once and makes one: what it is, for whom, its voice, colors, fonts
+  and logo files, each with the file it was found in. The person corrects it in the
+  "Brand" tab; a corrected sheet is never changed by the agent again. Every later request
+  of the project follows it, and another project can use it.
+
 ### The copy
 
 - A new repository, made by Vicent (`git init` with an empty template, branch `vicent`), into

@@ -302,6 +302,7 @@ func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run,
 	l.mu.Lock()
 	l.limited = nil
 	l.mu.Unlock()
+	prompt = s.refsContext(cur) + prompt
 	res, err := s.Runner.Run(ctx, agent.Request{CLI: ch.CLI, Model: ch.Model, ProjectID: p.ID, Dir: p.Repo(), Prompt: prompt, Session: session, Figma: figma, Screen: screenNamer(p.Dir), Guest: guestOf(cur)}, said)
 	if res.Session != "" {
 		_ = s.Store.SetSession(p.ID, res.Session, ch.CLI)

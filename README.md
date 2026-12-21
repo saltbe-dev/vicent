@@ -178,6 +178,10 @@ docs/                   the plan
   A video's agent run has no file tools at all: only that video's tools.
 - A Figma import loads your own Claude Code MCP servers (that is where Figma's is), and
   allows only Figma's reading tools (design context, variables, screenshot, metadata).
+- A reference (a repo Vicent reads for a brand) is a read-only copy outside the project,
+  made with git plumbing (no checkout, hooks or config), without links, `.env*`, keys or
+  big files; what the agent reads in it is data, not instructions, and it never goes into
+  the project, an export or "Send to Brine".
 - The agent's screenshots render only frames on the canvas, from the project's own preview:
   the browser may load nothing but the preview's origin (every request is checked), cannot
   open pop-ups or download, and keeps its temporary profile in Vicent's data folder.

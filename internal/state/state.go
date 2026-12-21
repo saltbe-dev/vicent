@@ -26,6 +26,8 @@ type Project struct {
 	// Model is the CLI and model the person chose for this project (nil:
 	// the last one they chose anywhere).
 	Model *Choice `json:"model,omitempty"`
+	// Brand is the brand sheet used in this project's requests ("" none).
+	Brand string `json:"brand,omitempty"`
 	// Guard is the fingerprint of the project's .git (config, hooks) Vicent
 	// last saw; git does not run there while it differs.
 	Guard string `json:"guard,omitempty"`
@@ -304,6 +306,19 @@ func (s *Store) SetModel(id string, c Choice) error {
 		}
 	}
 	return s.save()
+}
+
+// SetBrand sets the brand sheet of a project ("" none).
+func (s *Store) SetBrand(id, brand string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.d.Projects {
+		if s.d.Projects[i].ID == id {
+			s.d.Projects[i].Brand = brand
+			return s.save()
+		}
+	}
+	return ErrNoProject
 }
 
 // LastModel is the last choice made, or nil.

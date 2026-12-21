@@ -205,6 +205,7 @@ func (s *Server) forget(t state.Trashed) error {
 		_ = os.RemoveAll(s.stillsDir(t.Project.ID))
 		_ = os.Remove(s.layerFile(t.Project.ID))
 	}
+	_ = s.refStore().RemoveAll(t.Project.ID)
 	return s.Store.Forget(t.Project.ID)
 }
 
