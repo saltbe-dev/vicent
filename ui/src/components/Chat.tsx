@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowUp, Square, Wrench } from "lucide-react";
+import { ArrowUp, Check, ChevronRight, Square } from "lucide-react";
+import { Markdown } from "./Markdown";
 import type { Message, RunInfo } from "../lib/api";
 
 /** The conversation with the agent about this project. */
@@ -18,7 +19,7 @@ export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: str
   };
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+      <div className="relative min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
         {p.messages.length === 0 && p.intro}
         {p.messages.length === 0 && !p.intro && (
           <div className="space-y-4 text-[13px]">
@@ -107,18 +108,36 @@ export function Chat(p: { messages: Message[]; run?: RunInfo; onSend: (text: str
 function Bubble({ m }: { m: Message }) {
   switch (m.kind) {
     case "user":
-      return <p className="ml-8 rounded-2xl rounded-br-md bg-[var(--panel-3)] px-3.5 py-2.5 text-[13px] whitespace-pre-wrap">{m.text}</p>;
+      return <p className="ml-8 rounded-2xl rounded-br-md bg-[var(--panel-3)] px-3.5 py-2.5 text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]">{m.text}</p>;
     case "tool":
-      return (
-        <p className="flex items-center gap-2 truncate font-mono text-[11.5px] text-[var(--t3)]">
-          <Wrench className="size-3 shrink-0" strokeWidth={1.6} /> {m.text}
-        </p>
-      );
+      return <Step m={m} />;
     case "error":
-      return <p className="rounded-2xl border border-[var(--danger)]/40 px-3.5 py-2.5 text-[13px] text-[var(--danger)]">{m.text}</p>;
+      return <p className="rounded-2xl border border-[var(--danger)]/40 px-3.5 py-2.5 text-[13px] [overflow-wrap:anywhere] text-[var(--danger)]">{m.text}</p>;
     case "done":
-      return m.text ? <p className="text-[13px] whitespace-pre-wrap">{m.text}</p> : null;
+      return m.text ? <Markdown text={m.text} /> : null;
     default:
-      return <p className="text-[13px] whitespace-pre-wrap text-[var(--t2)]">{m.text}</p>;
+      return <Markdown text={m.text} className="text-[var(--t2)]" />;
   }
+}
+
+/** One thing the agent did, in a sentence. The tool and the file are a press away. */
+function Step({ m }: { m: Message }) {
+  const [open, setOpen] = useState(false);
+  if (!m.detail || m.detail === m.text)
+    return (
+      <p className="flex items-center gap-2 text-[12.5px] text-[var(--t3)]">
+        <Check className="size-3.5 shrink-0" strokeWidth={1.8} /> <span className="truncate">{m.text}</span>
+      </p>
+    );
+  return (
+    <div className="text-[12.5px] text-[var(--t3)]">
+      <button type="button" className="step flex max-w-full items-center gap-2 rounded-md text-left hover:text-[var(--t2)]" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <Check className="size-3.5 shrink-0" strokeWidth={1.8} />
+        <span className="truncate">{m.text}</span>
+        <ChevronRight className={`size-3 shrink-0 transition-transform ${open ? "rotate-90" : ""}`} strokeWidth={1.8} aria-hidden />
+        <span className="sr-only">{open ? "Hide the details" : "Show the details"}</span>
+      </button>
+      {open && <p className="mt-1 ml-[1.375rem] font-mono text-[11.5px] [overflow-wrap:anywhere]">{m.detail}</p>}
+    </div>
+  );
 }

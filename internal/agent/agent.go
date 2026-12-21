@@ -15,16 +15,20 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 )
 
 // Message is one thing the agent said or did.
 type Message struct {
-	Kind string    `json:"kind"` // "user", "text", "tool", "done", "error"
-	Text string    `json:"text"`
-	At   time.Time `json:"at"`
+	Kind string `json:"kind"` // "user", "text", "tool", "done", "error"
+	// Text is what the person reads. For a tool it is a plain sentence
+	// ("Edited the Cart screen").
+	Text string `json:"text"`
+	// Detail is the technical side of a tool call (the tool and the file),
+	// shown only when asked for.
+	Detail string    `json:"detail,omitempty"`
+	At     time.Time `json:"at"`
 }
 
 // Result is how a run ended.
@@ -61,6 +65,9 @@ type Request struct {
 	// Video makes this a video's run: no files, only Vicent's video tools
 	// for that video (ProjectID is unused).
 	Video string
+	// Screen names the screen a file of the project is the page of ("" when
+	// it is none), so the chat can say "Edited the Cart screen".
+	Screen func(rel string) string
 }
 
 // Tools the agent may use without asking: reading and editing files in the
@@ -141,7 +148,7 @@ func (r *Runner) Run(ctx context.Context, req Request, emit func(Message)) (Resu
 	if err := cmd.Start(); err != nil {
 		return res, err
 	}
-	got, parseErr := Parse(out, req.Dir, emit)
+	got, parseErr := ParseNamed(out, req.Dir, req.Screen, emit)
 	res = got.Result
 	werr := cmd.Wait()
 	switch {
@@ -191,6 +198,11 @@ type Parsed struct {
 
 // Parse reads Claude Code's stream-json output.
 func Parse(r io.Reader, dir string, emit func(Message)) (Parsed, error) {
+	return ParseNamed(r, dir, nil, emit)
+}
+
+// ParseNamed is Parse with the project's screens named (see Request.Screen).
+func ParseNamed(r io.Reader, dir string, screen func(rel string) string, emit func(Message)) (Parsed, error) {
 	var p Parsed
 	last := "" // the last text emitted, "" once something else came after it
 	sc := bufio.NewScanner(r)
@@ -234,7 +246,8 @@ func Parse(r io.Reader, dir string, emit func(Message)) (Parsed, error) {
 					}
 				case "tool_use":
 					last = ""
-					emit(Message{Kind: "tool", Text: describeTool(c.Name, c.Input, dir), At: now()})
+					text, detail := describeTool(c.Name, c.Input, dir, screen)
+					emit(Message{Kind: "tool", Text: text, Detail: detail, At: now()})
 				}
 			}
 		case "result":
@@ -246,42 +259,6 @@ func Parse(r io.Reader, dir string, emit func(Message)) (Parsed, error) {
 		}
 	}
 	return p, sc.Err()
-}
-
-// describeTool is one short line about a tool call.
-func describeTool(name string, input json.RawMessage, dir string) string {
-	var in map[string]any
-	_ = json.Unmarshal(input, &in)
-	str := func(k string) string {
-		s, _ := in[k].(string)
-		return s
-	}
-	rel := func(p string) string {
-		if p == "" {
-			return ""
-		}
-		if r, err := filepath.Rel(dir, p); err == nil && !strings.HasPrefix(r, "..") {
-			return filepath.ToSlash(r)
-		}
-		return filepath.Base(p)
-	}
-	switch name {
-	case "Read":
-		return "Read " + rel(str("file_path"))
-	case "Edit", "MultiEdit":
-		return "Edited " + rel(str("file_path"))
-	case "Write":
-		return "Wrote " + rel(str("file_path"))
-	case "Glob", "Grep":
-		return name + " " + str("pattern")
-	}
-	if t, ok := strings.CutPrefix(name, "mcp__vicent__"); ok {
-		if id := str("id"); id != "" {
-			return t + " " + id
-		}
-		return t
-	}
-	return name
 }
 
 type limited struct {

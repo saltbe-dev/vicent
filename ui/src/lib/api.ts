@@ -51,6 +51,8 @@ export interface ProjectView {
 export interface Message {
   kind: "user" | "text" | "tool" | "done" | "error";
   text: string;
+  /** A tool's technical side: the tool and the file. */
+  detail?: string;
   at: string;
 }
 

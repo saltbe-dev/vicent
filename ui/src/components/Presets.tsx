@@ -1,4 +1,5 @@
 import { ask } from "../lib/ask";
+import { Markdown } from "./Markdown";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, ImagePlus, Loader2, Search, Sparkles, Square, Trash2, Upload, Wand2, X } from "lucide-react";
 import { listen } from "../lib/api";
@@ -535,7 +536,7 @@ function Suggest(p: { photos: Photo[]; onPhotos: () => void; onError: (m: string
               <div key={pick.id} className="space-y-2">
                 <div className="flex flex-wrap items-baseline gap-2">
                   <h3 className="text-[14px] font-semibold">{pr.name}</h3>
-                  <p className="flex-1 text-[12.5px] text-[var(--t2)]">{pick.why}</p>
+                  <Markdown text={pick.why} className="flex-1 text-[12.5px] text-[var(--t2)]" />
                   <a className="btn h-8" href={downloadURL(photo, pr.id)} download>
                     <Download /> Save a copy
                   </a>

@@ -17,7 +17,24 @@ not json
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"text:Rounding the buttons.", "tool:Edited src/components/Button.tsx", "tool:add_frame login"}
+	// A tool call reads as a sentence; the tool and the file are the detail.
+	var tools []string
+	screen := func(rel string) string {
+		if rel == "src/frames/cart.tsx" {
+			return "Carrinho"
+		}
+		return ""
+	}
+	calls := `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"/p/src/frames/cart.tsx"}},{"type":"tool_use","name":"mcp__vicent__screenshot_frames","input":{"id":"cart"}},{"type":"tool_use","name":"mcp__vicent__cut_silences","input":{}},{"type":"tool_use","name":"Read","input":{"file_path":"/p/tokens.json"}},{"type":"tool_use","name":"Bash","input":{"command":"rm -rf /"}}]}}`
+	_, err = ParseNamed(strings.NewReader(calls), "/p", screen, func(m Message) { tools = append(tools, m.Text+" ["+m.Detail+"]") })
+	wantTools := "Edited the Carrinho screen [Edit src/frames/cart.tsx]|Checked how it looks [screenshot_frames cart]|Cut the pauses [cut_silences]|Read the design tokens [Read tokens.json]|Worked on it [Bash]"
+	if strings.Join(tools, "|") != wantTools {
+		t.Errorf("tools: %v", strings.Join(tools, "|"))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"text:Rounding the buttons.", "tool:Edited the Button component", "tool:Added the frame “login”"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("messages: %v", got)
 	}

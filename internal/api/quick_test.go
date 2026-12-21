@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/saltbe-dev/vicent/internal/agent"
+	"github.com/saltbe-dev/vicent/internal/api"
 )
 
 // A click on a selected element changes the source itself where that is
@@ -146,5 +147,28 @@ func TestPickSeveral(t *testing.T) {
 	p.More = make([]agent.Element, agent.MaxPicked)
 	if err := p.Clean(); err == nil {
 		t.Error("more elements than a selection holds")
+	}
+}
+
+func TestScreenNamer(t *testing.T) {
+	dir := t.TempDir()
+	cfg := `{"version":1,"name":"Shop","dev":{"command":["npm","run","dev"]},"framesDir":"src/frames","frames":[
+		{"id":"cart","name":"Carrinho","path":"/frames/cart","width":390,"height":844,"x":0,"y":0},
+		{"id":"home","name":"Home","path":"/frames/start","width":390,"height":844,"x":500,"y":0}]}`
+	if err := os.WriteFile(filepath.Join(dir, "vicent.json"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	name := api.ScreenNamer(dir)
+	for rel, want := range map[string]string{
+		"src/frames/cart.tsx":        "Carrinho",
+		"src/frames/start.tsx":       "Home",
+		"src/frames/new-task.tsx":    "New task", // a page not on the canvas yet
+		"src/components/Button.tsx":  "",
+		"src/frames/parts/Row.tsx":   "",
+		"../outside/frames/cart.tsx": "",
+	} {
+		if got := name(rel); got != want {
+			t.Errorf("%s: %q, want %q", rel, got, want)
+		}
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -241,7 +243,7 @@ func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run,
 	}
 	unlock()
 	cur, _ := s.Store.Project(p.ID)
-	res, err := s.Runner.Run(ctx, agent.Request{ProjectID: p.ID, Dir: p.Dir, Prompt: prompt, Session: cur.Session, Figma: figma}, emit)
+	res, err := s.Runner.Run(ctx, agent.Request{ProjectID: p.ID, Dir: p.Dir, Prompt: prompt, Session: cur.Session, Figma: figma, Screen: screenNamer(p.Dir)}, emit)
 	if res.Session != "" {
 		_ = s.Store.SetSession(p.ID, res.Session)
 	}
@@ -278,6 +280,34 @@ func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run,
 		}
 		emit(agent.Message{Kind: "done", Text: text, At: time.Now().UTC()})
 		end("done", commit, nil)
+	}
+}
+
+// screenNamer names the screen a file of the project is the page of: the
+// frame whose page it is, else the file's own name for a page not yet on
+// the canvas. Files that are not pages have no name ("").
+func screenNamer(dir string) func(rel string) string {
+	return func(rel string) string {
+		cfg, err := project.Load(dir)
+		if err != nil || cfg.FramesDir == "" {
+			return ""
+		}
+		rest, ok := strings.CutPrefix(path.Clean(rel), path.Clean(filepath.ToSlash(cfg.FramesDir))+"/")
+		if !ok || strings.Contains(rest, "/") {
+			return ""
+		}
+		id := strings.TrimSuffix(rest, path.Ext(rest))
+		for _, f := range cfg.Frames {
+			if f.ID == id || path.Base(f.Path) == id {
+				return f.Name
+			}
+		}
+		words := strings.Fields(strings.NewReplacer("-", " ", "_", " ").Replace(id))
+		if len(words) == 0 {
+			return ""
+		}
+		words[0] = strings.ToUpper(words[0][:1]) + words[0][1:]
+		return strings.Join(words, " ")
 	}
 }
 

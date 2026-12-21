@@ -376,12 +376,14 @@ body {
   .crumb,
   .swatch,
   .chip-x,
+  .step,
   .link {
     position: relative;
   }
   .crumb::after,
   .swatch::after,
   .chip-x::after,
+  .step::after,
   .link::after {
     content: "";
     position: absolute;
