@@ -26,6 +26,11 @@ type Server struct {
 	Project string
 	// Video, instead of a project, gives the video tools for that video.
 	Video string
+	// Files, when set, is the project's folder, and the file tools
+	// (files.go) are given: for a CLI whose own file tools are off.
+	Files string
+	// ReadOnly gives only the file tools that read (a repair's run).
+	ReadOnly bool
 	// Socket is the daemon's control socket.
 	Socket string
 	client *http.Client
@@ -110,7 +115,7 @@ func (s *Server) handle(req rpcReq) (any, *rpcErr) {
 		if s.Video != "" {
 			return map[string]any{"tools": videoTools}, nil
 		}
-		return map[string]any{"tools": tools}, nil
+		return map[string]any{"tools": s.projectTools()}, nil
 	case "tools/call":
 		var p struct {
 			Name      string          `json:"name"`
@@ -126,6 +131,16 @@ func (s *Server) handle(req rpcReq) (any, *rpcErr) {
 			}
 			return map[string]any{"content": content}, nil
 		}
+		if s.Files != "" && isFileTool(p.Name) || s.ReadOnly {
+			if !isFileTool(p.Name) || s.Files == "" {
+				return nil, &rpcErr{-32602, "unknown tool " + p.Name}
+			}
+			text, err := s.fileCall(p.Name, p.Arguments)
+			if err != nil {
+				return map[string]any{"content": []any{map[string]any{"type": "text", "text": err.Error()}}, "isError": true}, nil
+			}
+			return map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}}, nil
+		}
 		if p.Name == "screenshot_frames" {
 			content, err := s.screenshots(p.Arguments)
 			if err != nil {
@@ -140,6 +155,32 @@ func (s *Server) handle(req rpcReq) (any, *rpcErr) {
 		return map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}}, nil
 	}
 	return nil, &rpcErr{-32601, "method not found: " + req.Method}
+}
+
+// projectTools are the tools of a project's run.
+func (s *Server) projectTools() []map[string]any {
+	if s.Files == "" {
+		return tools
+	}
+	var out []map[string]any
+	if !s.ReadOnly {
+		out = append(out, tools...)
+	}
+	for _, t := range fileTools {
+		if !s.ReadOnly || !writing[t["name"].(string)] {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func isFileTool(name string) bool {
+	for _, t := range fileTools {
+		if t["name"] == name {
+			return true
+		}
+	}
+	return false
 }
 
 func obj(props map[string]any, required ...string) map[string]any {

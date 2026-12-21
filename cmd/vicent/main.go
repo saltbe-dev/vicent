@@ -351,10 +351,12 @@ func mcpCmd(args []string) error {
 	fs := flag.NewFlagSet("mcp", flag.ExitOnError)
 	project := fs.String("project", "", "project id")
 	vid := fs.String("video", "", "video id")
+	files := fs.String("files", "", "the project's folder, for the file tools")
+	readOnly := fs.Bool("read-only", false, "only the file tools that read")
 	_ = fs.Parse(args[1:])
 	if (*project == "") == (*vid == "") {
 		return errors.New("give --project or --video")
 	}
-	s := &mcpserver.Server{Project: *project, Video: *vid, Socket: paths.Socket(paths.DataDir())}
+	s := &mcpserver.Server{Project: *project, Video: *vid, Files: *files, ReadOnly: *readOnly, Socket: paths.Socket(paths.DataDir())}
 	return s.Serve(os.Stdin, os.Stdout)
 }
