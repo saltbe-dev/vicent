@@ -144,3 +144,53 @@ func TestFolderReference(t *testing.T) {
 		t.Fatalf("refresh: %d", c)
 	}
 }
+
+// Without a signed-in CLI, giving a repo does not start a run that can only
+// fail: the Brand tab says the sheet waits, and it starts once one is connected.
+func TestSheetWaitsForCLI(t *testing.T) {
+	e := startEmbedded(t)
+	id, _ := e.newProject("Shop")
+	src, head := brandRepo(t)
+	bundle := filepath.Join(t.TempDir(), "b.bundle")
+	if out, err := exec.Command("git", "-C", src, "bundle", "create", "-q", bundle, "HEAD").CombinedOutput(); err != nil {
+		t.Fatalf("%s", out)
+	}
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	meta, _ := json.Marshal(map[string]string{"name": "loja", "commit": head})
+	mw.WriteField("meta", string(meta))
+	fw, _ := mw.CreateFormFile("bundle", "b.bundle")
+	b, _ := os.ReadFile(bundle)
+	fw.Write(b)
+	mw.Close()
+	if resp, body := e.bridge("PUT", "/api/brine/projects/"+id+"/references/loja", &buf, mw.FormDataContentType()); resp.StatusCode != 201 {
+		t.Fatalf("put: %d %s", resp.StatusCode, body)
+	}
+	looked := func() bool {
+		var chat struct{ Messages []struct{ Kind, Text string } }
+		e.json("GET", "/api/projects/"+id+"/chat", nil, &chat)
+		for _, m := range chat.Messages {
+			if m.Kind == "user" && m.Text == "Look in loja" {
+				return true
+			}
+		}
+		return false
+	}
+	var view struct{ Waiting bool }
+	e.json("GET", "/api/projects/"+id+"/references", nil, &view)
+	if !view.Waiting || looked() {
+		t.Fatalf("with no CLI: waiting %v, run started %v", view.Waiting, looked())
+	}
+	clis := json.RawMessage(`{"clis":[{"id":"claude","name":"Claude Code","connected":true,"resets_at":0,"models":[{"id":"opus","name":"Opus"}]}]}`)
+	if code := e.bridgeJSON("PUT", "/api/brine/clis", clis, nil); code != 200 {
+		t.Fatalf("clis: %d", code)
+	}
+	if !looked() {
+		t.Fatal("the sheet did not start once a CLI was connected")
+	}
+	view.Waiting = false
+	e.json("GET", "/api/projects/"+id+"/references", nil, &view)
+	if view.Waiting {
+		t.Error("still waiting with a CLI connected")
+	}
+}

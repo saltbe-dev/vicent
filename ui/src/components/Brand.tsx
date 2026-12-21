@@ -21,6 +21,7 @@ export function BrandPanel({ project, onError }: { project: string; onError: (m:
   const [refs, setRefs] = useState<Reference[] | null>(null);
   const [brand, setBrand] = useState<BrandSheet | undefined>();
   const [brands, setBrands] = useState<BrandSheet[]>([]);
+  const [waiting, setWaiting] = useState(false);
   const { look, dialog } = useLookInRepo(project);
   // The parent's error handler changes every render; loading must not.
   const err = useRef(onError);
@@ -31,6 +32,7 @@ export function BrandPanel({ project, onError }: { project: string; onError: (m:
         setRefs(r.references);
         setBrand(r.brand);
         setBrands(r.brands ?? []);
+        setWaiting(!!r.waiting);
       },
       (e: Error) => err.current(e.message),
     );
@@ -38,7 +40,7 @@ export function BrandPanel({ project, onError }: { project: string; onError: (m:
   useEffect(() => {
     load();
     return onEvent((e) => {
-      if (e.type === "references" && (!e.project || e.project === project)) load();
+      if ((e.type === "references" && (!e.project || e.project === project)) || e.type === "models") load();
     });
   }, [load, project]);
   if (!refs) return <p className="p-4 text-[13px] text-[var(--t2)]">Loading the brand…</p>;
@@ -101,7 +103,7 @@ export function BrandPanel({ project, onError }: { project: string; onError: (m:
         {brand ? (
           <SheetEditor key={brand.id + (brand.edited ? "e" : "")} sheet={brand} onSaved={load} onError={onError} />
         ) : (
-          <p className="text-[var(--t2)]">{refs.length ? "The agent makes it when it reads the repo: what the brand is, for whom, its voice, colors, fonts and logos." : "Made from a repo: add one above."}</p>
+          <p className="text-[var(--t2)]">{waiting ? "No AI is connected yet. The sheet will be made from the repo once one is." : refs.length ? "The agent makes it when it reads the repo: what the brand is, for whom, its voice, colors, fonts and logos." : "Made from a repo: add one above."}</p>
         )}
         {others.length > 0 && (
           <label className="mt-3 block">

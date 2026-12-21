@@ -248,7 +248,10 @@ never go into the project, its exports or "Send to Brine". At most 10 per projec
 - When a request names a brand or product and there is no reference, the agent says so and
   the chat shows "Look in a repo". When one is added and the project has no brand sheet,
   the agent reads it at once and makes one: what it is, for whom, its voice, colors, fonts
-  and logo files, each with the file it was found in. The person corrects it in the
+  and logo files, each with the file it was found in. With no CLI of the project's choice
+  signed in, that run does not start: the "Brand" tab says the sheet will be made once one
+  is connected, and it starts when Brine's list of CLIs (or the person's choice) brings
+  one. The person corrects it in the
   "Brand" tab; a corrected sheet is never changed by the agent again. Every later request
   of the project follows it, and another project can use it.
 

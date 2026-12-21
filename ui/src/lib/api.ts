@@ -341,7 +341,7 @@ export interface BrandSheet {
 }
 
 export const refsApi = {
-  list: (id: string) => call<{ references: Reference[]; brand?: BrandSheet; brands: BrandSheet[] | null }>("GET", `/api/projects/${id}/references`),
+  list: (id: string) => call<{ references: Reference[]; brand?: BrandSheet; brands: BrandSheet[] | null; waiting?: boolean }>("GET", `/api/projects/${id}/references`),
   add: (id: string, path: string) => call<Reference>("POST", `/api/projects/${id}/references`, { path }),
   refresh: (id: string, ref: string) => call<Reference>("POST", `/api/projects/${id}/references/${ref}/refresh`),
   remove: (id: string, ref: string) => call<{ ok: boolean }>("DELETE", `/api/projects/${id}/references/${ref}`),

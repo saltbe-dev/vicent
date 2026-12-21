@@ -88,6 +88,7 @@ func (s *Server) setModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Hub.Publish(events.Event{Type: "models", Project: in.Project})
+	s.sheetsNow()
 	writeJSON(w, http.StatusOK, map[string]any{"choice": ch, "name": s.modelName(ch)})
 }
 
@@ -114,6 +115,7 @@ func (s *Server) bridgeCLIs(w http.ResponseWriter, r *http.Request) {
 	}
 	s.clis().SetBrine(in.CLIs)
 	s.Hub.Publish(events.Event{Type: "models"})
+	s.sheetsNow()
 	writeJSON(w, http.StatusOK, map[string]any{"clis": s.clis().List()})
 }
 

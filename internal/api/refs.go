@@ -57,6 +57,10 @@ func (s *Server) refsView(p state.Project) map[string]any {
 			out["brand"] = sh
 		}
 	}
+	// No sheet yet and no AI to read the repo: it is made once one is connected.
+	if p.Brand == "" && len(list) > 0 && !s.aiReady(p) {
+		out["waiting"] = true
+	}
 	return out
 }
 
@@ -199,8 +203,36 @@ func (s *Server) refAdded(p state.Project, ref refs.Ref) {
 	if p.Brand != "" || s.Runner == nil {
 		return
 	}
+	// Without a signed-in CLI the run could only fail: it waits for one.
+	if !s.aiReady(p) {
+		s.sheetWait.Store(p.ID, ref)
+		return
+	}
+	s.sheetWait.Delete(p.ID)
 	prompt := fmt.Sprintf("The reference %q (%s) was just added. Read it with Vicent's reference tools: what the brand or product is, for whom, its voice, colors, fonts and logo files, each with the file you found it in. Save that with save_brand_sheet. Then, if an earlier request of this conversation needed it, go on with that request using the reference.", ref.Name, ref.ID)
 	_, _ = s.begin(p, prompt, "Read "+ref.Name, "Look in "+ref.Name, false)
+}
+
+// aiReady is whether the CLI of the project's choice is signed in.
+func (s *Server) aiReady(p state.Project) bool {
+	cli, ok := s.clis().Get(s.choiceOf(p.ID).CLI)
+	return ok && cli.Connected && !cli.Limited
+}
+
+// sheetsNow starts the brand sheets that waited for a CLI, now that one may
+// be connected, and tells the pages.
+func (s *Server) sheetsNow() {
+	s.sheetWait.Range(func(k, v any) bool {
+		if p, err := s.Store.Project(k.(string)); err != nil {
+			s.sheetWait.Delete(k)
+		} else {
+			s.Hub.Publish(events.Event{Type: eventRefs, Project: p.ID})
+			if s.aiReady(p) {
+				s.refAdded(p, v.(refs.Ref))
+			}
+		}
+		return true
+	})
 }
 
 // bridgeRef: PUT /api/brine/projects/{id}/references/{ref}: multipart

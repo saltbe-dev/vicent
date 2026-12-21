@@ -39,6 +39,8 @@ type Server struct {
 	Runner *agent.Runner
 	// CLIs are the AI CLIs Vicent can start (set on first use).
 	CLIs *agent.CLIs
+	// sheetWait: projects whose brand sheet waits for a signed-in CLI (id → refs.Ref).
+	sheetWait sync.Map
 	// Data is Vicent's own folder (state, trash); "" in some tests.
 	Data string
 	// Shooter renders frames to images (nil: no browser).
