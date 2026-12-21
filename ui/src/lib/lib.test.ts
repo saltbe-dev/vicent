@@ -6,7 +6,7 @@ import { ask, dialogKey, listen, tabWraps, type Asked } from "./ask";
 import { CAPTION, captionAt, captionStyle, restyled, clock, cropBox, cutAt, defaultExportDir, editedLength, exportLabel, kept, outTime, skipTo, waveform, withCut, withRestored, type VideoExport } from "./video";
 import { shortPath } from "./paths";
 import { starters } from "./starters";
-import { fit, fitPad, inside, openArea, pinch, showsSize, troubleWords, visible, zoomAt, zoomIn } from "./canvas";
+import { fit, fitPad, inside, openArea, pinch, pageName, showsSize, troubleWords, visible, zoomAt, zoomIn } from "./canvas";
 import { actionOf, lastUndoable } from "./history";
 import { describe as describeEl, fileLine, foldPath, nameParts, pickBody, pickStep, placePanel, readPick, sourceOf } from "./pick";
 import type { HistoryEntry } from "./api";
@@ -484,5 +484,14 @@ describe("a frame in trouble", () => {
     expect(troubleWords({ trouble: "blank", reason: "" })).toBe("This screen came up empty here.");
     expect(troubleWords({ trouble: "requests", reason: "" })).toBe("This screen could not get the data it shows.");
     for (const t of ["build", "page", "blank", "sign-in", "requests"] as const) expect(troubleWords({ trouble: t, reason: raw })).not.toContain("vite");
+  });
+});
+
+describe("a page of the app", () => {
+  it("is named after its address", () => {
+    expect(pageName("/")).toBe("Home");
+    expect(pageName("/conta")).toBe("Conta");
+    expect(pageName("/my-orders/recent_ones")).toBe("My orders recent ones");
+    expect(pageName("/cart?x=1")).toBe("Cart");
   });
 });

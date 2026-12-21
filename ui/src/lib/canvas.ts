@@ -135,3 +135,9 @@ export function troubleWords(sc: Pick<Screen, "trouble" | "reason">): string {
       return "This screen could not get the data it shows.";
   }
 }
+
+/** A frame's name from a page's address: "/" is "Home", "/conta" is "Conta", "/my-orders/2" is "My orders 2". */
+export function pageName(path: string): string {
+  const words = path.split(/[?#]/)[0].split("/").filter(Boolean).join(" ").replace(/[-_]+/g, " ").trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : "Home";
+}

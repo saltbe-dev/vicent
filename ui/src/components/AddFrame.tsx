@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type Preset } from "../lib/api";
 import { Modal } from "./Modal";
+import { pageName } from "../lib/canvas";
 
 /** A link to a frame in a Figma file (Copy link to selection). */
 export function figmaLink(s: string): boolean {
@@ -20,6 +21,8 @@ export function AddFrame(p: {
   onAdd: (f: { id: string; name: string; preset: string; path?: string }) => Promise<void>;
   /** The app came from a session: a frame can be another of its pages (the project's id). */
   app?: string;
+  /** The addresses the project's frames already show: the app's other pages are listed first. */
+  have?: string[];
   onFigma: (url: string, name: string) => Promise<void>;
 }) {
   const [mode, setMode] = useState<"new" | "figma" | "page">(p.app ? "page" : "new");
@@ -30,7 +33,10 @@ export function AddFrame(p: {
   }, [p.app]);
   const pathOK = /^\/[^\s?#]*$/.test(path.trim()) && !path.trim().startsWith("//");
   const [link, setLink] = useState("");
-  const [name, setName] = useState("");
+  const [typed, setName] = useState("");
+  // A page of the app is named after its address unless the person names it.
+  const name = typed.trim() || (mode === "page" && pathOK ? pageName(path.trim()) : "");
+  const listed = [...routes.filter((r) => !p.have?.includes(r)), ...routes.filter((r) => p.have?.includes(r))];
   const [preset, setPreset] = useState(p.presets[0]?.id ?? "phone");
   const [error, setError] = useState("");
   const base =
@@ -80,7 +86,7 @@ export function AddFrame(p: {
         <label htmlFor="frame-name" className="mb-1.5 block text-[12.5px] text-[var(--t2)]">
           What is this screen?
         </label>
-        <input id="frame-name" autoFocus className="input mb-3" placeholder="Sign in" value={name} onChange={(e) => setName(e.target.value)} />
+        <input id="frame-name" autoFocus className="input mb-3" placeholder={mode === "page" && name ? name : "Sign in"} value={typed} onChange={(e) => setName(e.target.value)} />
         {mode === "figma" ? (
           <>
             <input
@@ -113,7 +119,7 @@ export function AddFrame(p: {
             <input id="frame-path" className="input" placeholder="/account" value={path} aria-invalid={!pathOK} onChange={(e) => setPath(e.target.value)} />
             {routes.length > 0 && (
               <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Pages found in the app's code">
-                {routes.map((r) => (
+                {listed.map((r) => (
                   <li key={r}>
                     <button type="button" className="btn btn-small" aria-pressed={path === r} onClick={() => setPath(r)}>
                       {r}
