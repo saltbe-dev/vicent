@@ -214,9 +214,19 @@ export function Projects(props: { section: Section }) {
                 <div className="card p-5">
                   <NameProject load={load} />
                 </div>
+                <button type="button" className="btn btn-ghost mt-6 text-[var(--t2)]" onClick={() => setTrash(true)}>
+                  <Trash2 /> Recently deleted
+                </button>
               </div>
             ) : first && !error ? (
-              <Welcome folders={folders} suggested={suggested} load={load} />
+              <>
+                <Welcome folders={folders} suggested={suggested} load={load} />
+                <div className="mx-auto max-w-xl">
+                  <button type="button" className="btn btn-ghost mt-6 text-[var(--t2)]" onClick={() => setTrash(true)}>
+                    <Trash2 /> Recently deleted
+                  </button>
+                </div>
+              </>
             ) : (
               <>
                 <header className="mb-8 flex flex-wrap items-center gap-3">
