@@ -51,6 +51,21 @@ pass before Phase 6 ships; see the last section.
 | 23 | Language | English only. | **Later** (decision for the owner: Portuguese next?). |
 | 24 | Theme | Dark only. | **Later**. |
 
+## Inside Brine
+
+Vicent in a frame of Brine's page ([brine-embed.md](brine-embed.md)) was walked with the
+same list at 1440×900 and 390×844, behind a stand-in for Brine's proxy: the first look with
+no project, a project made with a name alone, the frames, a second project taking the
+frames and the first one saying so, a video sent and exported and downloaded, photos sent
+and exported as one .zip, a file of the wrong kind refused, and Vicent with Claude, its
+sign-in and ffmpeg missing. Nothing scrolls sideways at 390, nothing of Vicent's is at the
+bottom of the phone, and no path of the container shows.
+
+Still open there: progress and Cancel were seen only with small files (the code is tested,
+a slow connection was not tried); "Save to this phone" needs a real phone to see its share
+sheet; the notice about what is missing stays on top of every section, also inside the
+video editor on a phone, where it takes room.
+
 ## Before Phase 6
 
 1. The photo editor and the video editor on a phone, with this same list: targets, sheets,
