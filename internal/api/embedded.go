@@ -77,7 +77,10 @@ func (s *Server) webEmbedded(api http.Handler) http.Handler {
 				return
 			}
 			w.Header().Set("Cache-Control", "no-store")
-			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+			// Whether Vicent is in the middle of something, so that Brine
+			// knows when stopping it would cost the person work. No more
+			// than that: this answers without the secret.
+			writeJSON(w, http.StatusOK, map[string]bool{"ok": true, "busy": s.Busy()})
 			return
 		}
 		if !s.hostOK(r.Host) {
@@ -95,7 +98,16 @@ func (s *Server) webEmbedded(api http.Handler) http.Handler {
 			writeErr(w, http.StatusBadRequest, errors.New("Brine's proxy did not say where this page is shown ("+err.Error()+")"))
 			return
 		}
+		if !sameSite(r, o) {
+			w.Header().Set("Cache-Control", "no-store")
+			writeErr(w, http.StatusForbidden, errors.New("this page of Vicent is shown only inside Brine's Vicent tab"))
+			return
+		}
 		r = r.WithContext(contextWith(r, o))
+		if longWork(r) {
+			s.working.Add(1)
+			defer s.working.Add(-1)
+		}
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
 				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -126,4 +138,102 @@ func (s *Server) webEmbedded(api http.Handler) http.Handler {
 
 func contextWith(r *http.Request, o embed.Origins) context.Context {
 	return context.WithValue(r.Context(), originsKey{}, o)
+}
+
+// sameSite is whether the browser says the request comes from Vicent's own
+// page (Sec-Fetch-Site: same-origin). The one exception is Brine's page
+// loading the UI into its frame: a navigation of an iframe, from another
+// origin by nature. A stream of events or a WebSocket is never that, and a
+// WebSocket also names Vicent's origin.
+//
+// A browser sends Sec-Fetch-Site only to a page it trusts (HTTPS, or
+// 127.0.0.1): over plain HTTP on a local network it sends none, and then
+// this has nothing to check. The secret, the Origin of a change and
+// frame-ancestors still hold there.
+func sameSite(r *http.Request, o embed.Origins) bool {
+	socket := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+	if socket && r.Header.Get("Origin") != o.UI {
+		return false
+	}
+	if origin := r.Header.Get("Origin"); origin != "" && origin != o.UI {
+		return false
+	}
+	site := r.Header.Values("Sec-Fetch-Site")
+	if len(site) == 0 {
+		return true
+	}
+	if len(site) == 1 && site[0] == "same-origin" {
+		return true
+	}
+	stream := socket || strings.Contains(r.Header.Get("Accept"), "text/event-stream") || r.URL.Path == "/api/events"
+	return len(site) == 1 && !stream && !strings.HasPrefix(r.URL.Path, "/api/") &&
+		(r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+		r.Header.Get("Sec-Fetch-Mode") == "navigate" && r.Header.Get("Sec-Fetch-Dest") == "iframe"
+}
+
+// longWork is whether a request is work in itself while it lasts: a file
+// on its way in, an export being made, the AI asked something.
+func longWork(r *http.Request) bool {
+	p := r.URL.Path
+	switch r.Method {
+	case http.MethodPost:
+		return p == "/api/video/upload" || p == "/api/image/photos" || p == "/api/image/presets" || p == "/api/image/suggest"
+	case http.MethodGet:
+		return strings.HasPrefix(p, "/api/projects/") && strings.HasSuffix(p, "/export")
+	}
+	return false
+}
+
+// Busy is whether Vicent is in the middle of something a person would
+// lose or wait for again if it stopped now: the agent working, an export,
+// a file being sent, a video being prepared.
+func (s *Server) Busy() bool {
+	if s.working.Load() > 0 {
+		return true
+	}
+	s.mu.Lock()
+	lives := make([]*live, 0, len(s.live))
+	for _, l := range s.live {
+		lives = append(lives, l)
+	}
+	s.mu.Unlock()
+	for _, l := range lives {
+		l.mu.Lock()
+		running := l.run != nil
+		l.mu.Unlock()
+		if running {
+			return true
+		}
+	}
+	if vs := s.Videos; vs != nil {
+		vs.mu.Lock()
+		busy := false
+		for _, c := range vs.chats {
+			busy = busy || (c != nil && c.run != nil)
+		}
+		for _, x := range vs.exports {
+			busy = busy || x.Running
+		}
+		vs.mu.Unlock()
+		if busy {
+			return true
+		}
+		for _, v := range vs.Store.List() {
+			if v.State == "preparing" {
+				return true
+			}
+		}
+	}
+	if im := s.Images; im != nil {
+		im.mu.Lock()
+		busy := im.describe != nil && im.describe.Running
+		for _, b := range im.batches {
+			busy = busy || b.Running
+		}
+		im.mu.Unlock()
+		if busy {
+			return true
+		}
+	}
+	return false
 }

@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/saltbe-dev/vicent/internal/agent"
@@ -60,6 +61,8 @@ type Server struct {
 
 	mu   sync.Mutex
 	live map[string]*live
+	// working counts requests that are work while they last (embedded.go).
+	working atomic.Int32
 }
 
 // New makes a server.

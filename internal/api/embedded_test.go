@@ -175,7 +175,7 @@ func TestEmbeddedGate(t *testing.T) {
 
 	// The health check is all that answers without the secret.
 	resp, b := e.req("GET", e.ui, "/healthz", nil, map[string]string{"X-Vicent-Embed": ""})
-	if resp.StatusCode != 200 || strings.TrimSpace(b) != `{"ok":true}` {
+	if resp.StatusCode != 200 || strings.TrimSpace(b) != `{"busy":false,"ok":true}` {
 		t.Errorf("healthz: %d %s", resp.StatusCode, b)
 	}
 	for _, path := range []string{"/", "/index.html", "/favicon.svg", "/api/me", "/api/projects", "/api/folders", "/api/events", "/api/status", "/healthz/x"} {
@@ -238,10 +238,50 @@ func TestEmbeddedGate(t *testing.T) {
 		t.Errorf("foreign host: %d", resp.StatusCode)
 	}
 
+	// The browser's own word on where a request comes from: only Vicent's
+	// page, but for Brine's page loading the UI into its frame.
+	nav := map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe"}
+	if resp, b := e.req("GET", e.ui, "/", nil, nav); resp.StatusCode != 200 || !strings.Contains(b, "<div id=\"root\">") {
+		t.Errorf("Brine's frame loading the UI: %d", resp.StatusCode)
+	}
+	if resp, _ := e.req("GET", e.ui, "/api/me", nil, map[string]string{"Sec-Fetch-Site": "same-origin"}); resp.StatusCode != 200 {
+		t.Errorf("Vicent's own page: %d", resp.StatusCode)
+	}
+	// Over plain HTTP on a local network a browser sends no such header.
+	if resp, _ := e.req("GET", e.ui, "/api/me", nil, nil); resp.StatusCode != 200 {
+		t.Errorf("no Sec-Fetch-Site: %d", resp.StatusCode)
+	}
+	refused := []struct {
+		name, path string
+		hdr        map[string]string
+	}{
+		{"the page opened in a tab of its own", "/", map[string]string{"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}},
+		{"a link from another site", "/", map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}},
+		{"another site's script", "/api/projects", map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"}},
+		{"a project's frame (another port)", "/api/projects", map[string]string{"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "empty"}},
+		{"an image tag on another site", "/api/image/photos/x/render", map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image"}},
+		{"a frame navigating to the API", "/api/projects", nav},
+		{"the events from another site", "/api/events", map[string]string{"Sec-Fetch-Site": "cross-site", "Accept": "text/event-stream"}},
+		{"the events as a frame's navigation", "/api/events", nav},
+		{"a navigation asking for a stream", "/", map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe", "Accept": "text/event-stream"}},
+		{"a WebSocket from another origin", "/api/events", map[string]string{"Sec-Fetch-Site": "same-origin", "Upgrade": "websocket", "Connection": "Upgrade", "Origin": publicPreview}},
+		{"a WebSocket with no origin", "/", map[string]string{"Upgrade": "websocket", "Connection": "Upgrade"}},
+		{"a read with another origin", "/api/projects", map[string]string{"Origin": "https://evil.example"}},
+		{"two answers to one question", "/api/me", map[string]string{"Sec-Fetch-Site": "same-origin, cross-site"}},
+	}
+	for _, c := range refused {
+		if resp, b := e.req("GET", e.ui, c.path, nil, c.hdr); resp.StatusCode != http.StatusForbidden || strings.Contains(b, "<div id=\"root\">") || strings.Contains(b, "projects\":") {
+			t.Errorf("%s: %d %s", c.name, resp.StatusCode, b)
+		}
+	}
+	if resp, _ := e.req("POST", e.ui, "/api/projects", map[string]string{"name": "Nope"}, map[string]string{"Sec-Fetch-Site": "same-site"}); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("a change from another port, with the right Origin written: %d", resp.StatusCode)
+	}
+
 	// A change comes only from Vicent's own page.
 	for name, origin := range map[string]string{"no Origin": "", "the frames' origin": publicPreview, "Brine's origin": parentOrigin, "another site": "https://evil.example", "this computer's own address": "http://" + e.ui, "null": "null"} {
 		resp, b := e.req("POST", e.ui, "/api/projects", map[string]string{"name": "Nope"}, map[string]string{"Origin": origin})
-		if resp.StatusCode != http.StatusForbidden || !strings.Contains(b, "cross-origin") {
+		if resp.StatusCode != http.StatusForbidden {
 			t.Errorf("POST from %s: %d %s", name, resp.StatusCode, b)
 		}
 	}
@@ -389,6 +429,19 @@ func TestEmbeddedProjects(t *testing.T) {
 	if len(agentEnv) == 0 {
 		t.Fatalf("the agent did not run:\n%s", e.logs.String())
 	}
+	// The health check tells Brine when stopping Vicent would cost work,
+	// and nothing else, to whoever asks.
+	busy := func() string {
+		_, b := e.req("GET", e.ui, "/healthz", nil, map[string]string{"X-Vicent-Embed": ""})
+		return strings.TrimSpace(b)
+	}
+	if c := e.json("POST", "/api/projects/"+a+"/ask", map[string]string{"text": "SLEEP"}, nil); c != 409 && c != 202 {
+		t.Fatalf("ask again: %d", c)
+	}
+	if got := busy(); got != `{"busy":true,"ok":true}` {
+		t.Errorf("healthz while the agent works: %s", got)
+	}
+	e.json("POST", "/api/projects/"+a+"/cancel", nil, nil)
 	if s := string(agentEnv); strings.Contains(s, "VICENT_EMBED_SECRET_FILE") || strings.Contains(s, e.secretFile) || strings.Contains(s, embedSecret) {
 		t.Error("the agent was started with the secret or the way to it")
 	}
@@ -405,6 +458,9 @@ func TestEmbeddedProjects(t *testing.T) {
 		t.Fatal("the run did not end")
 	}
 	waitIdle()
+	if got := busy(); got != `{"busy":false,"ok":true}` {
+		t.Errorf("healthz with nothing going on: %s", got)
+	}
 
 	// Opening another project gives it the port: the first one's frames are gone.
 	vb := e.open(b)
