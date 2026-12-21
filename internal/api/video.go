@@ -629,13 +629,20 @@ func (s *Server) videoSummary(w http.ResponseWriter, r *http.Request) {
 	if len(e.Captions) == 0 {
 		b.WriteString("Captions: none.\n")
 	} else {
-		fmt.Fprintf(&b, "Captions (%d), id | start | end | text:\n", len(e.Captions))
+		fmt.Fprintf(&b, "Captions (%d), id | start | end | position | style | text:\n", len(e.Captions))
 		for i, c := range e.Captions {
 			if i == 300 {
 				fmt.Fprintf(&b, "… and %d more\n", len(e.Captions)-300)
 				break
 			}
-			fmt.Fprintf(&b, "%s | %.2f | %.2f | %s\n", c.ID, c.Start, c.End, c.Text)
+			pos, style := "bottom", "caption"
+			if c.Position != "" {
+				pos = c.Position
+			}
+			if c.Style != "" {
+				style = c.Style
+			}
+			fmt.Fprintf(&b, "%s | %.2f | %.2f | %s | %s | %s\n", c.ID, c.Start, c.End, pos, style, c.Text)
 		}
 	}
 	look := "none"

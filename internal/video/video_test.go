@@ -3,6 +3,7 @@ package video
 import (
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"math"
@@ -444,5 +445,81 @@ func TestPipeline(t *testing.T) {
 	}
 	if _, err := os.Stat(src + ".moved"); err != nil {
 		t.Error("removing a video took its file")
+	}
+}
+
+// Where a caption's box is in a picture: its first and last row, and how
+// tall its letters are (rows with white in them).
+func captionRows(img *image.RGBA) (top, bottom, white int) {
+	b := img.Bounds()
+	top, bottom = -1, -1
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		box, w := false, false
+		for x := b.Min.X; x < b.Max.X; x++ {
+			c := img.RGBAAt(x, y)
+			if c.A > 0 {
+				box = true
+			}
+			if c.A == 255 && c.R == 255 {
+				w = true
+			}
+		}
+		if box {
+			if top < 0 {
+				top = y
+			}
+			bottom = y
+		}
+		if w {
+			white++
+		}
+	}
+	return
+}
+
+func TestCaptionPositionAndTitle(t *testing.T) {
+	const w, h = 640, 360
+	at := func(pos, style string) (int, int, int) {
+		img, err := RenderCaptionAt("Hello", pos, style, w, h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return captionRows(img)
+	}
+	bt, bb, bw := at("", "")
+	tt, tb, _ := at(PosTop, "")
+	mt, mb, _ := at(PosMiddle, "")
+	if float64(bb) > h*(1-CaptionBottom)+1 || bt < h/2 {
+		t.Errorf("bottom caption at rows %d–%d", bt, bb)
+	}
+	if float64(tt) < h*CaptionBottom-1 || tb > h/2 {
+		t.Errorf("top caption at rows %d–%d", tt, tb)
+	}
+	if mid := (mt + mb) / 2; mid < h/2-2 || mid > h/2+2 {
+		t.Errorf("middle caption at rows %d–%d", mt, mb)
+	}
+	// The top and the bottom are as far from their edges.
+	if d := tt - (h - 1 - bb); d < -2 || d > 2 {
+		t.Errorf("top is %d rows from its edge, bottom %d", tt, h-1-bb)
+	}
+	_, _, titleW := at(PosMiddle, StyleTitle)
+	if float64(titleW) < float64(bw)*1.5 {
+		t.Errorf("a title's letters are %d rows tall, a caption's %d", titleW, bw)
+	}
+	// What an edit keeps: known places and styles, the usual ones as "".
+	e, err := Edit{Captions: []Caption{
+		{Start: 0, End: 1, Text: "a", Position: "Top", Style: "TITLE"},
+		{Start: 1, End: 2, Text: "b", Position: "bottom", Style: "caption"},
+		{Start: 2, End: 3, Text: "c", Position: "center", Style: "<b>"},
+	}}.Clean(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := fmt.Sprintf("%s/%s %s/%s %s/%s", e.Captions[0].Position, e.Captions[0].Style, e.Captions[1].Position, e.Captions[1].Style, e.Captions[2].Position, e.Captions[2].Style)
+	if got != "top/title / middle/" {
+		t.Errorf("cleaned: %q", got)
+	}
+	if s := ShownCaptions(e); len(s) != 3 || s[0].Position != PosTop || s[0].Style != StyleTitle {
+		t.Errorf("shown: %+v", s)
 	}
 }

@@ -36,6 +36,10 @@ export interface Range {
 export interface Caption extends Range {
   id: string;
   text: string;
+  /** Where it shows: the bottom when left out. */
+  position?: "top" | "middle";
+  /** "title": larger letters. A caption when left out. */
+  style?: "title";
 }
 
 export type Aspect = "" | "16:9" | "9:16" | "1:1" | "4:5";
@@ -197,20 +201,38 @@ export function cropBox(w: number, h: number, f: Frame): { x: number; y: number;
 
 // The captions' look: the same numbers as internal/video/captions.go, so
 // the preview is the export.
-export const CAPTION = { size: 0.052, bottom: 0.08, width: 0.86, line: 1.25, padX: 0.45, padY: 0.22, radius: 0.28, alpha: 0.62, lines: 3 };
+export const CAPTION = { size: 0.052, title: 0.095, bottom: 0.08, width: 0.86, line: 1.25, padX: 0.45, padY: 0.22, radius: 0.28, alpha: 0.62, lines: 3 };
 
-/** The caption layer's style for a picture shown at w×h pixels. */
-export function captionStyle(w: number, h: number) {
-  const size = Math.min(w, h) * CAPTION.size;
+/** The caption layer's style for a picture shown at w×h pixels: the box
+ * (`text`) and where it sits in the picture (`place`). */
+export function captionStyle(w: number, h: number, c?: Pick<Caption, "position" | "style">) {
+  const size = Math.min(w, h) * (c?.style === "title" ? CAPTION.title : CAPTION.size);
+  const edge = h * CAPTION.bottom;
+  const place = c?.position === "top" ? { alignItems: "flex-start", paddingTop: edge } : c?.position === "middle" ? { alignItems: "center" } : { alignItems: "flex-end", paddingBottom: edge };
   return {
     fontSize: size,
     lineHeight: CAPTION.line,
     padding: `${size * CAPTION.padY}px ${size * CAPTION.padX}px`,
     borderRadius: size * CAPTION.radius,
     maxWidth: w * CAPTION.width + 2 * size * CAPTION.padX,
-    bottom: h * CAPTION.bottom,
+    bottom: edge,
     background: `rgba(0,0,0,${CAPTION.alpha})`,
+    place,
   };
+}
+
+/** The same caption somewhere else or in another style; the usual ones (bottom, caption) are left out. */
+export function restyled(c: Caption, to: { position?: "top" | "middle" | "bottom"; style?: "title" | "caption" }): Caption {
+  const out: Caption = { ...c };
+  if (to.position) {
+    if (to.position === "bottom") delete out.position;
+    else out.position = to.position;
+  }
+  if (to.style) {
+    if (to.style === "caption") delete out.style;
+    else out.style = to.style;
+  }
+  return out;
 }
 
 export function sameEdit(a: Edit, b: Edit): boolean {

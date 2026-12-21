@@ -72,10 +72,12 @@ var videoTools = []map[string]any{
 	},
 	{
 		"name":        "add_captions",
-		"description": "Add captions, timed on the original's clock: short text, shown at the bottom, in the editor at once and burnt in on export. A caption over a cut is shortened with it.",
+		"description": "Add captions or titles, timed on the original's clock: short text, in the editor at once and burnt in on export. A caption shows at the bottom unless position says top or middle. style \"title\" makes it a title, in larger letters (for an opening title: style title, position middle). A caption over a cut is shortened with it.",
 		"inputSchema": obj(map[string]any{"captions": map[string]any{
 			"type": "array", "minItems": 1, "maxItems": 500,
-			"items": obj(map[string]any{"start": secProp("Start, seconds."), "end": secProp("End, seconds."), "text": map[string]any{"type": "string", "maxLength": 240}}, "start", "end", "text"),
+			"items": obj(map[string]any{"start": secProp("Start, seconds."), "end": secProp("End, seconds."), "text": map[string]any{"type": "string", "maxLength": 240},
+				"position": map[string]any{"type": "string", "enum": []string{"top", "middle", "bottom"}, "description": "Where it shows. Bottom when left out."},
+				"style":    map[string]any{"type": "string", "enum": []string{"caption", "title"}, "description": "title: larger letters. caption when left out."}}, "start", "end", "text"),
 		}}, "captions"),
 	},
 	{

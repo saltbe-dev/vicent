@@ -21,11 +21,13 @@ import (
 
 // The captions' look, the same in the export (here) and in the preview
 // (the editor's HTML layer, ui/src/lib/video.ts): Go Bold, white, on a dark
-// rounded box, centered near the bottom. Sizes are parts of the picture's
-// short side and height.
+// rounded box, centered near the bottom (or near the top, or in the
+// middle). A title is the same in larger letters. Sizes are parts of the
+// picture's short side and height.
 const (
 	CaptionSize   = 0.052 // the font size, of the short side
-	CaptionBottom = 0.08  // the box's distance from the bottom, of the height
+	TitleSize     = 0.095 // a title's font size, of the short side
+	CaptionBottom = 0.08  // the box's distance from the bottom (or the top), of the height
 	CaptionWidth  = 0.86  // the widest a line goes, of the width
 	CaptionLine   = 1.25  // line height, of the font size
 	CaptionPadX   = 0.45  // the box's padding, of the font size
@@ -79,10 +81,19 @@ func wrap(f font.Face, text string, width fixed.Int26_6) []string {
 	return lines
 }
 
-// RenderCaption draws a caption on a transparent w×h picture.
+// RenderCaption draws a caption at the bottom of a transparent w×h picture.
 func RenderCaption(text string, w, h int) (*image.RGBA, error) {
+	return RenderCaptionAt(text, "", "", w, h)
+}
+
+// RenderCaptionAt draws a caption or a title (style) at the top, the
+// middle or the bottom (position) of a transparent w×h picture.
+func RenderCaptionAt(text, position, style string, w, h int) (*image.RGBA, error) {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	size := float64(min(w, h)) * CaptionSize
+	if style == StyleTitle {
+		size = float64(min(w, h)) * TitleSize
+	}
 	f, err := face(size)
 	if err != nil {
 		return nil, err
@@ -101,6 +112,12 @@ func RenderCaption(text string, w, h int) (*image.RGBA, error) {
 	bw, bh := widest+2*padX, lineH*float64(len(lines))+2*padY
 	bx := (float64(w) - bw) / 2
 	by := float64(h)*(1-CaptionBottom) - bh
+	switch position {
+	case PosTop:
+		by = float64(h) * CaptionBottom
+	case PosMiddle:
+		by = (float64(h) - bh) / 2
+	}
 	roundBox(img, bx, by, bw, bh, size*CaptionRadius, CaptionAlpha)
 	m := f.Metrics()
 	ascent, descent := float64(m.Ascent)/64, float64(m.Descent)/64
@@ -170,7 +187,7 @@ func writeCaptions(dir string, shown []Shown, w, h int) error {
 		if s.Start > at+0.0005 {
 			fmt.Fprintf(&list, "file blank.png\nduration %.3f\n", s.Start-at)
 		}
-		img, err := RenderCaption(s.Text, w, h)
+		img, err := RenderCaptionAt(s.Text, s.Position, s.Style, w, h)
 		if err != nil {
 			return err
 		}

@@ -28,6 +28,35 @@ type Caption struct {
 	Start float64 `json:"start"`
 	End   float64 `json:"end"`
 	Text  string  `json:"text"`
+	// Position is where it shows: "top", "middle" or "" (the bottom).
+	Position string `json:"position,omitempty"`
+	// Style is "title" (larger letters) or "" (a caption).
+	Style string `json:"style,omitempty"`
+}
+
+// Where a caption shows and how, as written in an edit. The usual ones
+// (the bottom, a caption) are written as "".
+const (
+	PosTop     = "top"
+	PosMiddle  = "middle"
+	StyleTitle = "title"
+)
+
+func cleanPosition(p string) string {
+	switch strings.ToLower(strings.TrimSpace(p)) {
+	case "top":
+		return PosTop
+	case "middle", "center", "centre":
+		return PosMiddle
+	}
+	return ""
+}
+
+func cleanStyle(s string) string {
+	if strings.EqualFold(strings.TrimSpace(s), StyleTitle) {
+		return StyleTitle
+	}
+	return ""
 }
 
 // Frame is the picture's shape: the original's ("") or a crop to an aspect
@@ -114,6 +143,7 @@ func (e Edit) Clean(dur float64) (Edit, error) {
 		}
 		seen[c.ID] = true
 		c.Text = text
+		c.Position, c.Style = cleanPosition(c.Position), cleanStyle(c.Style)
 		out.Captions = append(out.Captions, c)
 	}
 	if len(out.Captions) > 2000 {
@@ -212,6 +242,8 @@ func OutTime(cuts []Range, t float64) (float64, bool) {
 type Shown struct {
 	Start, End float64
 	Text       string
+	Position   string
+	Style      string
 }
 
 // ShownCaptions are the captions on the edited video's clock.
@@ -221,7 +253,7 @@ func ShownCaptions(e Edit) []Shown {
 		a, _ := OutTime(e.Cuts, c.Start)
 		b, _ := OutTime(e.Cuts, c.End)
 		if b-a >= 0.05 {
-			out = append(out, Shown{a, b, c.Text})
+			out = append(out, Shown{a, b, c.Text, c.Position, c.Style})
 		}
 	}
 	// Overlapping captions: the later one takes over.

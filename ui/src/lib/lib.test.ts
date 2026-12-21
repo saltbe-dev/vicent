@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { ask, dialogKey, listen, tabWraps, type Asked } from "./ask";
-import { captionAt, captionStyle, clock, cropBox, cutAt, defaultExportDir, editedLength, exportLabel, kept, outTime, skipTo, waveform, withCut, withRestored, type VideoExport } from "./video";
+import { CAPTION, captionAt, captionStyle, restyled, clock, cropBox, cutAt, defaultExportDir, editedLength, exportLabel, kept, outTime, skipTo, waveform, withCut, withRestored, type VideoExport } from "./video";
 import { shortPath } from "./paths";
 import { starters } from "./starters";
 import { fit, fitPad, inside, openArea, pinch, showsSize, visible, zoomAt, zoomIn } from "./canvas";
@@ -421,6 +421,23 @@ describe("first requests in an empty chat", () => {
   });
   it("counts one screen that was changed as a project with screens", () => {
     expect(starters([{ name: "Home" }], 4)[0]).toContain("“Home”");
+  });
+});
+
+describe("where a caption shows, and a title", () => {
+  it("places it at the top, the middle or the bottom, as far from the edge as the export does", () => {
+    expect(captionStyle(1000, 500).place).toEqual({ alignItems: "flex-end", paddingBottom: 500 * CAPTION.bottom });
+    expect(captionStyle(1000, 500, { position: "top" }).place).toEqual({ alignItems: "flex-start", paddingTop: 500 * CAPTION.bottom });
+    expect(captionStyle(1000, 500, { position: "middle" }).place).toEqual({ alignItems: "center" });
+  });
+  it("gives a title larger letters, by the export's numbers", () => {
+    expect(captionStyle(1000, 500).fontSize).toBeCloseTo(500 * 0.052);
+    expect(captionStyle(1000, 500, { style: "title" }).fontSize).toBeCloseTo(500 * 0.095);
+  });
+  it("writes the usual place and style as nothing", () => {
+    const c = { id: "a", start: 0, end: 1, text: "Hi" };
+    expect(restyled(c, { position: "top", style: "title" })).toEqual({ ...c, position: "top", style: "title" });
+    expect(restyled({ ...c, position: "top", style: "title" }, { position: "bottom", style: "caption" })).toEqual(c);
   });
 });
 

@@ -32,6 +32,7 @@ import {
   SIZES,
   captionAt,
   captionStyle,
+  restyled,
   clock,
   cropBox,
   cutAt,
@@ -548,7 +549,9 @@ export function VideoEditor({ video, onBack }: { video: Video; onBack: () => voi
                 onLoadedData={() => draw()}
               />
               {!noGL && <Picture canvas={canvas} w={cw} h={ch} caption={caption} />}
-              {noGL && caption && <p className="absolute bottom-6 rounded bg-black/60 px-2 text-white">{caption.text}</p>}
+              {noGL && caption && (
+                <p className={`absolute rounded bg-black/60 px-2 text-white ${caption.position === "top" ? "top-6" : caption.position === "middle" ? "top-1/2 -translate-y-1/2" : "bottom-6"} ${caption.style === "title" ? "text-[1.6em] font-semibold" : ""}`}>{caption.text}</p>
+              )}
               {inCut && !playing && (
                 <span className="pointer-events-none absolute top-3 left-3 rounded-full bg-[var(--danger)]/90 px-2.5 py-0.5 text-[11.5px] font-medium text-black">Cut: skipped when playing</span>
               )}
@@ -673,12 +676,12 @@ function Picture(p: { canvas: React.RefObject<HTMLCanvasElement | null>; w: numb
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const st = captionStyle(size.w, size.h);
+  const st = captionStyle(size.w, size.h, p.caption ?? undefined);
   return (
     <div ref={box} className="relative max-h-full max-w-full" style={{ aspectRatio: `${p.w} / ${p.h}`, height: p.w >= p.h ? undefined : "100%", width: p.w >= p.h ? "100%" : undefined }}>
       <canvas ref={p.canvas} width={p.w} height={p.h} className="absolute inset-0 block size-full" />
       {p.caption && size.w > 0 && (
-        <div className="pointer-events-none absolute inset-x-0 flex justify-center" style={{ bottom: st.bottom }}>
+        <div className="pointer-events-none absolute inset-0 flex justify-center" style={st.place}>
           <p
             className="text-center text-white"
             style={{
@@ -972,6 +975,7 @@ function Slide(p: { label: string; value: number; min: number; max: number; step
 
 function CaptionsPanel(p: { edit: Edit; time: number; dur: number; onSeek: (t: number) => void; onCommit: (e: Edit) => void }) {
   const set = (id: string, c: Partial<Caption>) => p.onCommit({ ...p.edit, captions: p.edit.captions.map((x) => (x.id === id ? { ...x, ...c } : x)) });
+  const restyle = (id: string, to: Parameters<typeof restyled>[1]) => p.onCommit({ ...p.edit, captions: p.edit.captions.map((x) => (x.id === id ? restyled(x, to) : x)) });
   return (
     <div className="space-y-3">
       <button
@@ -979,9 +983,9 @@ function CaptionsPanel(p: { edit: Edit; time: number; dur: number; onSeek: (t: n
         className="btn w-full justify-center"
         onClick={() => p.onCommit({ ...p.edit, captions: [...p.edit.captions, { id: "", start: p.time, end: Math.min(p.dur, p.time + 2.5), text: "New caption" }] })}
       >
-        <Plus /> Caption at {clock(p.time)}
+        <Plus /> Caption or title at {clock(p.time)}
       </button>
-      {p.edit.captions.length === 0 && <p className="text-[12.5px] text-[var(--t2)]">No captions. Add one here, select a stretch on the timeline, or ask Claude.</p>}
+      {p.edit.captions.length === 0 && <p className="text-[12.5px] text-[var(--t2)]">No captions or titles yet. Add one here, select a stretch on the timeline, or ask Claude. Each can show at the top, in the middle or at the bottom.</p>}
       <ul className="space-y-2">
         {p.edit.captions.map((c) => (
           <li key={c.id} className={`rounded-xl border p-2 ${p.time >= c.start && p.time < c.end ? "border-[var(--orange)]" : "border-[var(--line)]"}`}>
@@ -1020,6 +1024,22 @@ function CaptionsPanel(p: { edit: Edit; time: number; dur: number; onSeek: (t: n
                 }
               }}
             />
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <span className="flex items-center rounded-full border border-[var(--line)]" role="group" aria-label="Where it shows">
+                {(["top", "middle", "bottom"] as const).map((pos) => (
+                  <button key={pos} type="button" className="seg capitalize" aria-pressed={(c.position ?? "bottom") === pos} onClick={() => restyle(c.id, { position: pos })}>
+                    {pos}
+                  </button>
+                ))}
+              </span>
+              <span className="flex items-center rounded-full border border-[var(--line)]" role="group" aria-label="Size">
+                {(["caption", "title"] as const).map((st) => (
+                  <button key={st} type="button" className="seg capitalize" aria-pressed={(c.style ?? "caption") === st} onClick={() => restyle(c.id, { style: st })}>
+                    {st}
+                  </button>
+                ))}
+              </span>
+            </div>
           </li>
         ))}
       </ul>
