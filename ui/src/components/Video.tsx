@@ -15,6 +15,7 @@ import {
   Redo2,
   RotateCcw,
   Scissors,
+  Share2,
   Sparkles,
   Square,
   Trash2,
@@ -60,6 +61,10 @@ import {
   type VideoExport,
 } from "../lib/video";
 import { Chat } from "./Chat";
+import { api } from "../lib/api";
+import { embed } from "../lib/embed";
+import { sizeText } from "../lib/upload";
+import { SendingList, useDrop, useSending } from "./Sending";
 import { useMedia, useRoom } from "../lib/room";
 import { HistoryList, PresetPicker, Range } from "./Photos";
 
@@ -70,6 +75,22 @@ export function Videos() {
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState("");
+  // Inside Brine Vicent does not see the person's files: a video is sent with the browser.
+  const inBrine = embed().embedded;
+  const [maxVideo, setMaxVideo] = useState(4 * 2 ** 30);
+  const files = useRef<HTMLInputElement>(null);
+  const sending = useSending<Video>({
+    path: (f) => `/api/video/upload?name=${encodeURIComponent(f.name)}`,
+    limit: () => maxVideo,
+    accepts: (name) => (status?.exts ?? VIDEO_EXTS).some((x) => name.toLowerCase().endsWith(x)),
+    kinds: "a video Vicent opens (MP4, MOV, MKV, WebM…)",
+    onSent: (v) => setVideos((vs) => (vs.some((x) => x.id === v.id) ? vs : [v, ...vs])),
+  });
+  const drop = useDrop((list) => void sending.add(list));
+  useEffect(() => {
+    if (inBrine) api.status().then((s) => s.maxVideo && setMaxVideo(s.maxVideo), () => {});
+  }, [inBrine]);
+  const addVideo = () => (inBrine ? files.current?.click() : setAdding((a) => !a));
 
   const load = useCallback(() => {
     videoApi.status().then(setStatus, (e: Error) => setError(e.message));
@@ -92,16 +113,30 @@ export function Videos() {
   if (current && current.state === "ready") return <VideoEditor video={current} onBack={() => setOpen(null)} />;
 
   return (
-    <>
+    <div {...(inBrine ? drop.props : {})} className={drop.over ? "rounded-[var(--radius)] outline-2 outline-offset-8 outline-[var(--orange)] outline-dashed" : ""}>
       <header className="mb-6 flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold">Videos</h1>
           <p className="text-[var(--t2)]">Cut, caption, color and reframe, with the change on screen at once. Your video is never changed: the export is a new file.</p>
         </div>
-        <button type="button" className="btn btn-primary" disabled={status?.ffmpeg === false} onClick={() => setAdding((a) => !a)} aria-expanded={adding}>
-          <Plus /> Add video
+        <button type="button" className="btn btn-primary" disabled={status?.ffmpeg === false} onClick={addVideo} aria-expanded={inBrine ? undefined : adding}>
+          {inBrine ? <Upload /> : <Plus />} Add video
         </button>
+        {inBrine && (
+          <input
+            ref={files}
+            type="file"
+            multiple
+            hidden
+            accept={["video/*", ...(status?.exts ?? VIDEO_EXTS)].join(",")}
+            onChange={(e) => {
+              if (e.target.files) void sending.add(e.target.files);
+              e.target.value = "";
+            }}
+          />
+        )}
       </header>
+      {inBrine && <SendingList list={sending.list} onCancel={sending.cancel} />}
       {error && (
         <p className="mb-4 flex items-center gap-2 text-[13px] text-[var(--danger)]" role="alert">
           {error}
@@ -110,12 +145,12 @@ export function Videos() {
           </button>
         </p>
       )}
-      {status && !status.ffmpeg && (
+      {status && !status.ffmpeg && !inBrine && (
         <p className="card mb-6 p-4 text-[13px] text-[var(--t2)]">
           <strong className="text-[var(--t1)]">Videos need ffmpeg.</strong> {status.hint} Then restart Vicent.
         </p>
       )}
-      {adding && (
+      {adding && !inBrine && (
         <AddVideo
           onClose={() => setAdding(false)}
           onAdded={(v) => {
@@ -126,14 +161,18 @@ export function Videos() {
           onError={setError}
         />
       )}
-      {videos.length === 0 && !adding ? (
+      {videos.length === 0 && !adding && sending.list.length === 0 ? (
         <div className="card grid place-items-center gap-2 p-10 text-center">
           <Film className="size-8 text-[var(--t3)]" strokeWidth={1.4} />
           <p className="font-medium">No videos yet</p>
-          <p className="max-w-sm text-[13px] text-[var(--t2)]">Add one from an allowed folder. Vicent makes a light copy to edit on; your file stays as it is.</p>
+          <p className="max-w-sm text-[13px] text-[var(--t2)]">
+            {inBrine
+              ? `Choose a video from this device, or drop one here (up to ${sizeText(maxVideo)}). Vicent edits its own copy; the one on your device stays as it is.`
+              : "Add one from an allowed folder. Vicent makes a light copy to edit on; your file stays as it is."}
+          </p>
           {status?.ffmpeg !== false && (
-            <button type="button" className="btn mt-3" onClick={() => setAdding(true)}>
-              <Plus /> Add video
+            <button type="button" className="btn mt-3" onClick={addVideo}>
+              {inBrine ? <Upload /> : <Plus />} {inBrine ? "Choose a video" : "Add video"}
             </button>
           )}
         </div>
@@ -159,7 +198,7 @@ export function Videos() {
                 </div>
               </button>
               <div className="flex items-center gap-1 px-3 py-2">
-                <span className="min-w-0 flex-1 truncate text-[12.5px]" title={v.path}>
+                <span className="min-w-0 flex-1 truncate text-[12.5px]" title={inBrine ? v.name : v.path}>
                   {v.name}
                 </span>
                 {v.state === "failed" && (
@@ -173,7 +212,7 @@ export function Videos() {
                   aria-label={`Remove ${v.name} from Vicent`}
                   title="Remove Vicent's copy and edits (your file stays)"
                   onClick={async () => {
-                    if (!(await ask({ title: `Remove ${v.name}?`, body: "Vicent's light copy and its edits go. Your own video stays where it is.", confirm: "Remove", danger: true }))) return;
+                    if (!(await ask({ title: `Remove ${v.name}?`, body: inBrine ? "Vicent's copy and its edits go. The video on your own device stays." : "Vicent's light copy and its edits go. Your own video stays where it is.", confirm: "Remove", danger: true }))) return;
                     videoApi.remove(v.id).then(() => setVideos((vs) => vs.filter((x) => x.id !== v.id)), (e: Error) => setError(e.message));
                   }}
                 >
@@ -184,7 +223,7 @@ export function Videos() {
           ))}
         </ul>
       )}
-    </>
+    </div>
   );
 }
 
@@ -267,6 +306,9 @@ function AddVideo(p: { onAdded: (v: Video) => void; onClose: () => void; onError
     </section>
   );
 }
+
+/** The videos Vicent opens, until the daemon says. */
+const VIDEO_EXTS = [".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mts", ".m2ts", ".3gp", ".mxf"];
 
 type Tab = "cuts" | "captions" | "look" | "frame" | "export" | "history" | "agent";
 
@@ -509,7 +551,7 @@ export function VideoEditor({ video, onBack }: { video: Video; onBack: () => voi
         <button type="button" className="btn btn-ghost btn-icon" aria-label="Back to the videos" onClick={onBack}>
           <ArrowLeft />
         </button>
-        <h1 className="min-w-0 flex-1 truncate text-[17px] font-semibold" title={video.path}>
+        <h1 className="min-w-0 flex-1 truncate text-[17px] font-semibold" title={embed().embedded ? video.name : video.path}>
           {video.name}
         </h1>
         <span className="text-[12.5px] text-[var(--t2)]">
@@ -1126,13 +1168,76 @@ function FramePanel(p: { video: Video; edit: Edit; onDraft: (f: Edit["frame"]) =
   );
 }
 
+/**
+ * Taking an exported video to the person's own device: a download, and on a
+ * phone that can, its share sheet (which has "Save Video", to the gallery).
+ * The share sheet opens only right after a tap, so the video is fetched
+ * first and a second tap opens the sheet.
+ */
+function TakeHome({ url, name }: { url: string; name: string }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [state, setState] = useState<"" | "getting" | "failed">("");
+  const canShare = useMemo(() => {
+    try {
+      return !!navigator.canShare?.({ files: [new File([], "a.mp4", { type: "video/mp4" })] });
+    } catch {
+      return false;
+    }
+  }, []);
+  const get = async () => {
+    setState("getting");
+    try {
+      const res = await fetch(url, { credentials: "same-origin" });
+      if (!res.ok) throw new Error(String(res.status));
+      setFile(new File([await res.blob()], name, { type: "video/mp4" }));
+      setState("");
+    } catch {
+      setState("failed");
+    }
+  };
+  const share = async () => {
+    if (!file) return;
+    try {
+      await navigator.share({ files: [file] });
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") setState("failed");
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 pt-1">
+      <a className="btn btn-primary" href={url} download={name}>
+        <Download /> Download
+      </a>
+      {canShare &&
+        (file ? (
+          <button type="button" className="btn" onClick={() => void share()}>
+            <Share2 /> Save or share…
+          </button>
+        ) : (
+          <button type="button" className="btn" disabled={state === "getting"} onClick={() => void get()}>
+            <Share2 /> {state === "getting" ? "Getting it ready…" : "Save to this phone"}
+          </button>
+        ))}
+      {state === "failed" && (
+        <p className="w-full text-[11.5px] text-[var(--danger)]" role="alert">
+          That did not work here. Use Download instead.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function ExportPanel(p: { video: Video; exports: VideoExport[]; onError: (m: string) => void }) {
   const [short, setShort] = useState(0);
   const [out, setOut] = useState(defaultExportDir(p.video.path));
   const running = p.exports.some((x) => x.running);
+  // Inside Brine the export stays with Vicent and the person takes it with Download.
+  const inBrine = embed().embedded;
   return (
     <div className="space-y-4">
-      <p className="text-[12.5px] text-[var(--t2)]">Rendered from your original at full quality, into a new MP4: nothing is written over.</p>
+      <p className="text-[12.5px] text-[var(--t2)]">
+        Rendered from your original at full quality, into a new MP4: nothing is written over.{inBrine ? " When it is done, download it to this device." : ""}
+      </p>
       <label className="block">
         <span className="label mb-1 block">Size</span>
         <select className="input" value={short} onChange={(e) => setShort(Number(e.target.value))}>
@@ -1143,11 +1248,13 @@ function ExportPanel(p: { video: Video; exports: VideoExport[]; onError: (m: str
           ))}
         </select>
       </label>
-      <label className="block">
-        <span className="label mb-1 block">Into the folder</span>
-        <input className="input font-mono text-[12px]" value={out} onChange={(e) => setOut(e.target.value)} />
-        <span className="mt-1 block text-[11.5px] text-[var(--t3)]">Inside an allowed folder. Made if it is not there.</span>
-      </label>
+      {!inBrine && (
+        <label className="block">
+          <span className="label mb-1 block">Into the folder</span>
+          <input className="input font-mono text-[12px]" value={out} onChange={(e) => setOut(e.target.value)} />
+          <span className="mt-1 block text-[11.5px] text-[var(--t3)]">Inside an allowed folder. Made if it is not there.</span>
+        </label>
+      )}
       <button type="button" className="btn btn-primary w-full justify-center" disabled={running || !out.trim()} onClick={() => videoApi.startExport(p.video.id, out, short).catch((e: Error) => p.onError(e.message))}>
         <Download /> Export
       </button>
@@ -1156,8 +1263,8 @@ function ExportPanel(p: { video: Video; exports: VideoExport[]; onError: (m: str
           {p.exports.map((x) => (
             <li key={x.id} className="space-y-1 py-2">
               <div className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]" title={x.file?.path ?? x.out}>
-                  {x.file ? x.file.path.split(/[/\\]/).pop() : x.out}
+                <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]" title={inBrine ? undefined : (x.file?.path ?? x.out)}>
+                  {x.file ? x.file.path.split(/[/\\]/).pop() : inBrine ? x.name : x.out}
                 </span>
                 <span className={x.error ? "text-[var(--danger)]" : "text-[var(--t2)]"}>{exportLabel(x)}</span>
                 {x.running && (
@@ -1172,7 +1279,7 @@ function ExportPanel(p: { video: Video; exports: VideoExport[]; onError: (m: str
                     onClick={async () => {
                       const ok = await ask({
                         title: "Take back this export?",
-                        body: `${x.file!.path} is removed, unless it changed since. Your original is not touched.`,
+                        body: inBrine ? "The exported video is removed from Vicent. A copy you downloaded stays on your device, and your original is not touched." : `${x.file!.path} is removed, unless it changed since. Your original is not touched.`,
                         confirm: "Take back",
                         danger: true,
                       });
@@ -1185,6 +1292,7 @@ function ExportPanel(p: { video: Video; exports: VideoExport[]; onError: (m: str
               </div>
               {x.running && <progress className="block h-1.5 w-full accent-[var(--orange)]" max={1} value={x.progress} />}
               {x.error && <p className="text-[11.5px] text-[var(--danger)]">{x.error}</p>}
+              {inBrine && !x.running && x.file && !x.undone && <TakeHome url={`/api/video/exports/${x.id}/file`} name={x.file.path.split(/[/\\]/).pop() ?? "video.mp4"} />}
             </li>
           ))}
         </ul>

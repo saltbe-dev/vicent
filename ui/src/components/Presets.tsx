@@ -1,3 +1,5 @@
+import { sizeText } from "../lib/upload";
+import { SendingList, useSending } from "./Sending";
 import { ask } from "../lib/ask";
 import { Markdown } from "./Markdown";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -21,6 +23,10 @@ import {
   type Suggestion,
 } from "../lib/presets";
 
+/** The largest files the daemon takes (presets.MaxFile, presets.MaxArchive). */
+const MAX_PRESET = 32 * 2 ** 20;
+const MAX_ARCHIVE = 256 * 2 ** 20;
+
 /** The photo preset library: import, previews, AI descriptions, search, and
  * "which preset for this photo?". */
 export function Presets() {
@@ -32,7 +38,6 @@ export function Presets() {
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<{ added: number; skipped: Skipped[] } | null>(null);
-  const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState(false);
   const [describe, setDescribe] = useState<DescribeStatus | null>(null);
   const [suggesting, setSuggesting] = useState(false);
@@ -71,26 +76,28 @@ export function Presets() {
     });
   }, [load]);
 
-  const importFiles = async (list: FileList | File[]) => {
-    const all = [...list];
-    const ok = all.filter((f) => accepted(f.name));
-    const skipped: Skipped[] = all.filter((f) => !accepted(f.name)).map((f) => ({ file: f.name, reason: "not a preset Vicent reads" }));
-    if (!all.length) return;
-    setBusy(true);
+  // Presets are sent with the browser: each file shows how far it got and can be stopped.
+  const tally = useRef({ added: 0, skipped: [] as Skipped[] });
+  const sending = useSending<{ added: Preset[]; skipped: Skipped[] }>({
+    path: (f) => `/api/image/presets?name=${encodeURIComponent(f.name)}`,
+    limit: (f) => (f.name.toLowerCase().endsWith(".zip") ? MAX_ARCHIVE : MAX_PRESET),
+    accepts: accepted,
+    kinds: "a preset Vicent reads (.xmp, .lrtemplate, .cube, .atn, or a .zip of them)",
+    onSent: (r) => {
+      tally.current.added += r.added.length;
+      tally.current.skipped.push(...r.skipped);
+    },
+    onIdle: () => {
+      const t = tally.current;
+      tally.current = { added: 0, skipped: [] };
+      if (t.added || t.skipped.length) setNotice(t);
+      load();
+    },
+  });
+  const busy = sending.busy;
+  const importFiles = (list: FileList | File[]) => {
     setError("");
-    let added = 0;
-    for (const f of ok) {
-      try {
-        const r = await presetsApi.import(f);
-        added += r.added.length;
-        skipped.push(...r.skipped);
-      } catch (e) {
-        skipped.push({ file: f.name, reason: (e as Error).message });
-      }
-    }
-    setBusy(false);
-    setNotice({ added, skipped });
-    load();
+    void sending.add(list);
   };
 
   const undescribed = presets.filter((p) => !p.described).length;
@@ -118,7 +125,7 @@ export function Presets() {
       <header className="mb-6 flex flex-wrap items-center gap-3">
         <div className="mr-auto">
           <h1 className="text-xl font-semibold">Presets</h1>
-          <p className="mt-1 text-[13px] text-[var(--t2)]">Lightroom presets, LUTs and Photoshop actions, each previewed on a photo. Drop files here to import.</p>
+          <p className="mt-1 text-[13px] text-[var(--t2)]">Lightroom presets, LUTs and Photoshop actions, each previewed on a photo. Drop files here to import (up to {sizeText(MAX_PRESET)} each, {sizeText(MAX_ARCHIVE)} for a .zip).</p>
         </div>
         {/* One main action: importing, until there is something to choose from. */}
         <button type="button" className={`btn ${shownTotal === 0 ? "btn-primary" : ""}`} disabled={busy} onClick={() => files.current?.click()}>
@@ -147,6 +154,7 @@ export function Presets() {
           {error}
         </p>
       )}
+      <SendingList list={sending.list} onCancel={sending.cancel} />
       {notice && (
         <div className="card mb-4 flex items-start gap-3 px-4 py-3 text-[13px]" role="status">
           <div className="flex-1">

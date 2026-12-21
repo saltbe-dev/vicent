@@ -19,6 +19,9 @@ import {
   Upload,
 } from "lucide-react";
 import { api, listen } from "../lib/api";
+import { embed } from "../lib/embed";
+import { sizeText } from "../lib/upload";
+import { SendingList, useDrop, useSending } from "./Sending";
 import { photoURL, presetsApi, previewURL, type Photo, type Preset } from "../lib/presets";
 import {
   adjustCount,
@@ -43,6 +46,9 @@ import {
   type Slider,
 } from "../lib/photos";
 
+/** The largest photo the daemon takes (presets.MaxPhoto). */
+const MAX_PHOTO = 80 * 2 ** 20;
+
 /** Photos: edit one (a preset and adjustments, with a live preview, undo
  * and versions), give several the same edit, and export batches as new
  * files. The person's own files are only read. */
@@ -53,7 +59,6 @@ export function Photos() {
   const [selected, setSelected] = useState<string[]>([]);
   const [stamp, setStamp] = useState<Record<string, number>>({});
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
   const [batching, setBatching] = useState(false);
   const [batches, setBatches] = useState<Batch[]>([]);
   const files = useRef<HTMLInputElement>(null);
@@ -75,19 +80,20 @@ export function Photos() {
     });
   }, [load]);
 
-  const upload = async (list: FileList | File[]) => {
-    setBusy(true);
+  // Photos are sent with the browser: each shows how far it got and can be stopped.
+  const sending = useSending<Photo>({
+    path: (f) => `/api/image/photos?name=${encodeURIComponent(f.name)}`,
+    limit: () => MAX_PHOTO,
+    accepts: (name) => /\.(jpe?g|png|webp|tiff?)$/i.test(name),
+    kinds: "a photo Vicent opens (JPEG, PNG, WebP or TIFF)",
+    onSent: load,
+  });
+  const drop = useDrop((list) => void sending.add(list));
+  const upload = (list: FileList | File[]) => {
     setError("");
-    for (const f of [...list]) {
-      try {
-        await presetsApi.addPhoto(f);
-      } catch (e) {
-        setError(`${f.name}: ${(e as Error).message}`);
-      }
-    }
-    setBusy(false);
-    load();
+    void sending.add(list);
   };
+  const busy = sending.busy;
 
   const photo = photos.find((p) => p.id === open);
   if (photo)
@@ -105,7 +111,7 @@ export function Photos() {
   const toggle = (id: string) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
 
   return (
-    <div>
+    <div {...drop.props} className={drop.over ? "rounded-[var(--radius)] outline-2 outline-offset-8 outline-[var(--orange)] outline-dashed" : ""}>
       <header className="mb-6 flex flex-wrap items-center gap-3">
         <div className="mr-auto">
           <h1 className="text-xl font-semibold">Photos</h1>
@@ -137,6 +143,7 @@ export function Photos() {
           {error}
         </p>
       )}
+      <SendingList list={sending.list} onCancel={sending.cancel} />
       {batching && <BatchPanel photos={photos} presets={presets} selected={selected} batches={batches} onError={setError} />}
       {!batching && batches.some((b) => b.running) && (
         <p className="mb-4 text-[13px] text-[var(--t2)]">
@@ -148,7 +155,9 @@ export function Photos() {
         <button type="button" className="card grid w-full place-items-center px-6 py-16 text-center hover:border-[var(--line-2)]" onClick={() => files.current?.click()}>
           <ImagePlus className="mb-3 size-6 text-[var(--t3)]" strokeWidth={1.6} />
           <p className="mb-1 font-semibold">No photos yet</p>
-          <p className="text-[13px] text-[var(--t2)]">Add JPEG, PNG, WebP or TIFF photos. Vicent keeps a copy; edits never touch your file.</p>
+          <p className="text-[13px] text-[var(--t2)]">
+            Choose JPEG, PNG, WebP or TIFF photos, or drop them here (up to {sizeText(MAX_PHOTO)} each). Vicent keeps a copy; edits never touch your file.
+          </p>
         </button>
       ) : (
         <>
@@ -702,7 +711,10 @@ const SIZES = [
 ];
 
 function BatchPanel(p: { photos: Photo[]; presets: Preset[]; selected: string[]; batches: Batch[]; onError: (m: string) => void }) {
-  const [source, setSource] = useState<"photos" | "folder">(p.selected.length || !p.photos.length ? "photos" : "folder");
+  // Inside Brine Vicent does not see the person's folders: the batch is of the
+  // photos here, stays with Vicent, and is taken with Download.
+  const inBrine = embed().embedded;
+  const [source, setSource] = useState<"photos" | "folder">(inBrine || p.selected.length || !p.photos.length ? "photos" : "folder");
   const [folder, setFolder] = useState("");
   const [found, setFound] = useState<{ path: string; files: string[] } | null>(null);
   const [what, setWhat] = useState("own");
@@ -738,7 +750,7 @@ function BatchPanel(p: { photos: Photo[]; presets: Preset[]; selected: string[];
       await photosApi.startBatch({
         ...(source === "photos" ? { photos: p.selected } : { folder }),
         recipe: await recipe(),
-        out,
+        out: inBrine ? "" : out,
         edge,
         quality,
       });
@@ -755,7 +767,9 @@ function BatchPanel(p: { photos: Photo[]; presets: Preset[]; selected: string[];
     <div className="card mb-5 px-4 py-4">
       <h2 className="mb-3 font-semibold">Batch export</h2>
       <p className="mb-3 text-[12.5px] text-[var(--t2)]">
-        Writes new JPEGs into a folder you allowed, with each photo’s EXIF. Nothing is ever written over: a name that exists gets “(2)”. You can take a batch back.
+        {inBrine
+          ? "Makes new JPEGs of the photos you ticked, with each photo’s EXIF, to download as one .zip. Your own photos are not touched, and you can take a batch back."
+          : "Writes new JPEGs into a folder you allowed, with each photo’s EXIF. Nothing is ever written over: a name that exists gets “(2)”. You can take a batch back."}
       </p>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <fieldset>
@@ -764,9 +778,11 @@ function BatchPanel(p: { photos: Photo[]; presets: Preset[]; selected: string[];
             <button type="button" className="btn" aria-pressed={source === "photos"} onClick={() => setSource("photos")}>
               Selected here ({p.selected.length})
             </button>
-            <button type="button" className="btn" aria-pressed={source === "folder"} onClick={() => setSource("folder")}>
-              A folder
-            </button>
+            {!inBrine && (
+              <button type="button" className="btn" aria-pressed={source === "folder"} onClick={() => setSource("folder")}>
+                A folder
+              </button>
+            )}
           </div>
           {source === "folder" && (
             <>
@@ -821,7 +837,7 @@ function BatchPanel(p: { photos: Photo[]; presets: Preset[]; selected: string[];
             </span>
           )}
         </label>
-        <label className="block sm:col-span-2">
+        <label className={inBrine ? "hidden" : "block sm:col-span-2"}>
           <span className="label mb-1 block">Into the folder</span>
           <input
             type="text"
@@ -862,7 +878,7 @@ function BatchPanel(p: { photos: Photo[]; presets: Preset[]; selected: string[];
             <Loader2 className="animate-spin" /> {batchProgress(running)} <Square className="size-3" />
           </button>
         ) : (
-          <button type="button" className="btn btn-primary" disabled={busy || !count || !out.trim() || !what} onClick={() => void start()}>
+          <button type="button" className="btn btn-primary" disabled={busy || !count || (!inBrine && !out.trim()) || !what} onClick={() => void start()}>
             <FolderOutput /> Export {count === 1 ? "1 photo" : `${count} photos`}
           </button>
         )}
@@ -873,12 +889,19 @@ function BatchPanel(p: { photos: Photo[]; presets: Preset[]; selected: string[];
             <li key={b.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-[12.5px]">
               <span className="min-w-0 flex-1">
                 <span className="block truncate">{b.label}</span>
-                <span className="block truncate font-mono text-[11px] text-[var(--t3)]" title={b.out}>
-                  {b.out}
-                </span>
+                {!inBrine && (
+                  <span className="block truncate font-mono text-[11px] text-[var(--t3)]" title={b.out}>
+                    {b.out}
+                  </span>
+                )}
               </span>
               {b.running && <progress className="h-1.5 w-24 accent-[var(--orange)]" max={b.total} value={b.done} />}
               <span className="text-[var(--t2)]">{batchProgress(b)}</span>
+              {inBrine && !b.running && !b.undone && b.files.length > 0 && (
+                <a className="btn btn-primary" href={`/api/image/batches/${b.id}/zip`} download="Vicent photos.zip">
+                  <Download /> Download
+                </a>
+              )}
               {!b.running && !b.undone && b.files.length > 0 && (
                 <button
                   type="button"
@@ -888,7 +911,9 @@ function BatchPanel(p: { photos: Photo[]; presets: Preset[]; selected: string[];
                     const one = n === 1;
                     const ok = await ask({
                       title: `Take back ${one ? "1 photo" : `${n} photos`}?`,
-                      body: `The ${one ? "file" : "files"} this batch wrote in ${b.out} ${one ? "is" : "are"} removed. Any changed since ${one ? "is" : "are"} kept, and your originals are not touched.`,
+                      body: inBrine
+                        ? `The exported ${one ? "photo is" : "photos are"} removed from Vicent. What you downloaded stays on your device, and your originals are not touched.`
+                        : `The ${one ? "file" : "files"} this batch wrote in ${b.out} ${one ? "is" : "are"} removed. Any changed since ${one ? "is" : "are"} kept, and your originals are not touched.`,
                       confirm: "Take back",
                       danger: true,
                     });
