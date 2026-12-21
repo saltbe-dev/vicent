@@ -62,6 +62,11 @@ type Server struct {
 	// Env is added to the dev server's environment. In Command and Env,
 	// "{port}" is replaced with the port.
 	Env []string
+	// Secret is more environment for the dev server alone (KEY=VALUE): the
+	// app's settings, lent by the person for as long as the app is open.
+	// It is held in memory only, and its values are struck out of every
+	// line the server writes before the line is kept.
+	Secret []string
 	// Prepare runs after the packages are there and before the server
 	// starts.
 	Prepare func() error
@@ -104,8 +109,32 @@ func (s *Server) set(st Status) {
 	}
 }
 
+// SetSecret replaces Secret, for the next start.
+func (s *Server) SetSecret(env []string) {
+	s.mu.Lock()
+	s.Secret = append([]string(nil), env...)
+	s.mu.Unlock()
+}
+
+// Restart stops the server, if it runs, and starts it again.
+func (s *Server) Restart() {
+	s.Stop()
+	s.Start()
+}
+
+// struck is a line without the values of Secret in it.
+func (s *Server) struck(l string) string {
+	for _, e := range s.Secret {
+		if _, v, ok := strings.Cut(e, "="); ok && len(v) >= 4 {
+			l = strings.ReplaceAll(l, v, "•••")
+		}
+	}
+	return l
+}
+
 func (s *Server) line(l string) {
 	s.mu.Lock()
+	l = s.struck(l)
 	s.log = append(s.log, l)
 	if m := saidRe.FindStringSubmatch(l); m != nil {
 		s.said, _ = strconv.Atoi(m[1])
@@ -187,6 +216,10 @@ func (s *Server) run(ctx context.Context) {
 			argv[i] = at.Replace(a)
 		}
 		env := []string{"PORT=" + strconv.Itoa(port), "BROWSER=none"}
+		// The app's settings first: what Vicent sets (the port) wins.
+		s.mu.Lock()
+		env = append(append([]string{}, s.Secret...), env...)
+		s.mu.Unlock()
 		for _, e := range s.Env {
 			env = append(env, at.Replace(e))
 		}

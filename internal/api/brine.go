@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +24,9 @@ import (
 	"github.com/saltbe-dev/vicent/internal/project"
 	"github.com/saltbe-dev/vicent/internal/shot"
 	"github.com/saltbe-dev/vicent/internal/state"
+	"github.com/saltbe-dev/vicent/internal/tunnel"
 	"github.com/saltbe-dev/vicent/internal/webapp"
+	"github.com/saltbe-dev/vicent/internal/ws"
 )
 
 // The bridge between a session of Brine and Vicent (docs/brine-embed.md,
@@ -62,6 +65,9 @@ func (s *Server) bridge() http.Handler {
 	mux.HandleFunc("POST "+BridgePath+"/projects/{id}/ask", s.bridgeAsk)
 	mux.HandleFunc("POST "+BridgePath+"/projects/{id}/cancel", s.cancel)
 	mux.HandleFunc("GET "+BridgePath+"/projects/{id}/frames/{fid}/shot", s.bridgeShot)
+	mux.HandleFunc("GET "+BridgePath+"/projects/{id}/tunnel", s.bridgeTunnel)
+	mux.HandleFunc("POST "+BridgePath+"/projects/{id}/env", s.bridgeEnv)
+	mux.HandleFunc("DELETE "+BridgePath+"/projects/{id}/env", s.bridgeEnv)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		h := r.Header
@@ -383,11 +389,15 @@ func appDir(ctx context.Context, root string, m bridgeMeta) (string, error) {
 }
 
 // ownFiles are what Vicent writes in a session's app for itself: never
-// part of what goes back.
-func ownFiles(m bridgeMeta, hadConfig bool) []string {
-	own := []string{"node_modules/.vicent/", "*.vicent-tmp", project.File + ".tmp"}
+// part of what goes back. The packages it installs are among them, when
+// the app does not keep its own out of git already.
+func ownFiles(ctx context.Context, root string, m bridgeMeta, hadConfig bool) []string {
+	own := []string{"node_modules/.vicent/", "node_modules/.vicent-install", "*.vicent-tmp", project.File + ".tmp"}
 	if !hadConfig {
 		own = append(own, "/"+path.Join(m.Dir, project.File))
+	}
+	if !gitx.Has(ctx, root, m.Base, "node_modules") && !gitx.Has(ctx, root, m.Base, path.Join(m.Dir, "node_modules")) {
+		own = append(own, "node_modules/")
 	}
 	return own
 }
@@ -408,7 +418,7 @@ func (s *Server) bridgeNew(ctx context.Context, root string, m bridgeMeta, bundl
 		return none, err
 	}
 	hadConfig := gitx.Has(ctx, root, m.Base, path.Join(m.Dir, project.File))
-	if err := gitx.Exclude(root, ownFiles(m, hadConfig)...); err != nil {
+	if err := gitx.Exclude(root, ownFiles(ctx, root, m, hadConfig)...); err != nil {
 		return none, err
 	}
 	if err := gitx.Checkout(ctx, root, m.Base); err != nil {
@@ -500,7 +510,7 @@ func (s *Server) bridgeUpdate(ctx context.Context, w http.ResponseWriter, p stat
 		l.dev.Stop()
 	}
 	hadConfig := gitx.Has(ctx, root, m.Base, path.Join(m.Dir, project.File))
-	err = gitx.Exclude(root, ownFiles(m, hadConfig)...)
+	err = gitx.Exclude(root, ownFiles(ctx, root, m, hadConfig)...)
 	if err == nil {
 		err = gitx.Checkout(ctx, root, m.Base)
 	}
@@ -615,6 +625,11 @@ type bridgeView struct {
 	Run     *lastRun    `json:"run"`
 	// Open: the project has the frames' port now (one project at a time).
 	Open bool `json:"open"`
+	// Tunnel is the way to the session's own ports.
+	Tunnel tunnelView `json:"tunnel"`
+	// Settings is how many of the app's settings Vicent holds now (never
+	// which, never their values).
+	Settings int `json:"settings"`
 }
 
 type bridgeDev struct {
@@ -656,6 +671,8 @@ func (s *Server) bridgeStatus(w http.ResponseWriter, r *http.Request) {
 			v.Unsent = un
 		}
 	}
+	v.Tunnel = tunnelOf(s.liveOf(p.ID))
+	v.Settings = len(s.settingsOf(p.ID))
 	if l := s.liveOf(p.ID); l != nil {
 		v.Open = true
 		st := l.dev.Status()
@@ -913,6 +930,171 @@ func (s *Server) bridgeShot(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Content-Length", strconv.Itoa(len(got[0].PNG)))
 	_, _ = w.Write(got[0].PNG)
+}
+
+// tunnelView is the tunnel to a session's ports, as it is now.
+type tunnelView struct {
+	Connected bool          `json:"connected"`
+	Ports     []tunnel.Port `json:"ports"`
+}
+
+func tunnelOf(l *live) tunnelView {
+	v := tunnelView{Ports: []tunnel.Port{}}
+	if l == nil {
+		return v
+	}
+	l.mu.Lock()
+	t := l.tunnel
+	l.mu.Unlock()
+	if t != nil {
+		v.Connected = true
+		v.Ports = t.Ports()
+	}
+	return v
+}
+
+// closeTunnel ends the project's tunnel, if it has one.
+func (l *live) closeTunnel() {
+	l.mu.Lock()
+	t := l.tunnel
+	l.tunnel = nil
+	l.mu.Unlock()
+	if t != nil {
+		t.Close()
+	}
+}
+
+// bridgeTunnel is Vicent's end of the tunnel to the session's own ports
+// (internal/tunnel). Brine opens it, for a project that is open here, and
+// it lasts while the project is: one project at a time has the frames, so
+// one session at a time has its ports here.
+func (s *Server) bridgeTunnel(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.linked(w, r)
+	if !ok {
+		return
+	}
+	l := s.liveOf(p.ID)
+	if l == nil {
+		coded(w, http.StatusConflict, "not-open", "This project is not open in Vicent now, so its session's ports are not listened on.")
+		return
+	}
+	conn, err := ws.Upgrade(w, r)
+	if err != nil {
+		return
+	}
+	t := tunnel.New(conn)
+	own := map[int]string{s.Port: "Vicent's own port"}
+	if s.Shared != nil {
+		own[s.Shared.Port] = "Vicent's own port"
+	}
+	t.Skip = func(port int) string {
+		if why := own[port]; why != "" {
+			return why
+		}
+		if st := l.dev.Status(); st.Port == port && st.State != devserver.StateStopped {
+			return "the copy of the app runs on this port in Vicent"
+		}
+		return ""
+	}
+	t.OnPorts = func([]tunnel.Port) { s.Hub.Publish(events.Event{Type: "brine", Project: p.ID, Data: "tunnel"}) }
+	l.mu.Lock()
+	old := l.tunnel
+	l.tunnel = t
+	l.mu.Unlock()
+	if old != nil {
+		old.Close()
+	}
+	// The project may have closed between the look and now.
+	if s.liveOf(p.ID) != l {
+		l.closeTunnel()
+		return
+	}
+	_ = t.Serve()
+	l.mu.Lock()
+	if l.tunnel == t {
+		l.tunnel = nil
+	}
+	l.mu.Unlock()
+	s.Hub.Publish(events.Event{Type: "brine", Project: p.ID, Data: "tunnel"})
+}
+
+// The app's settings (docs/brine-embed.md, "The app's settings"): the
+// variables of its .env files, read in the session's container when the
+// person agreed, lent to the copy's dev server. They are held in memory
+// only: never written to a file, to git, to a log, to an event or to the
+// chat, and never given to the agent's process.
+
+var settingName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+
+// notSettings are variables that say how a program runs, not what an app
+// is set to: they are left out, whoever sends them.
+var notSettings = map[string]bool{"PATH": true, "HOME": true, "USER": true, "SHELL": true, "PWD": true, "NODE_OPTIONS": true,
+	"LD_PRELOAD": true, "LD_LIBRARY_PATH": true, "LD_AUDIT": true, "DYLD_INSERT_LIBRARIES": true, "BASH_ENV": true, "ENV": true,
+	"NODE_PATH": true, "NPM_CONFIG_USERCONFIG": true, "GIT_DIR": true}
+
+const (
+	maxSettings     = 300
+	maxSettingValue = 32 << 10
+)
+
+func (s *Server) settingsOf(id string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.settings[id]
+}
+
+// bridgeEnv takes the app's settings (POST), or gives them up (DELETE, or
+// an empty POST), and starts the app again with what it has now.
+func (s *Server) bridgeEnv(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.linked(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Vars map[string]string `json:"vars"`
+	}
+	if r.Method == http.MethodPost {
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20))
+		if err := dec.Decode(&in); err != nil {
+			// Not the decoder's own words: they may quote what was sent.
+			coded(w, http.StatusBadRequest, "bad-request", "vars: send {\"vars\": {\"NAME\": \"value\"}}")
+			return
+		}
+	}
+	var env, skipped []string
+	for name, value := range in.Vars {
+		if !settingName.MatchString(name) || notSettings[strings.ToUpper(name)] || strings.HasPrefix(strings.ToUpper(name), "VICENT_") ||
+			len(value) > maxSettingValue || strings.ContainsRune(value, 0) || len(env) >= maxSettings {
+			if settingName.MatchString(name) {
+				skipped = append(skipped, name)
+			}
+			continue
+		}
+		env = append(env, name+"="+value)
+	}
+	sort.Strings(env)
+	sort.Strings(skipped)
+	s.mu.Lock()
+	if s.settings == nil {
+		s.settings = map[string][]string{}
+	}
+	had := len(s.settings[p.ID])
+	if len(env) == 0 {
+		delete(s.settings, p.ID)
+	} else {
+		s.settings[p.ID] = env
+	}
+	l := s.live[p.ID]
+	s.mu.Unlock()
+	if l != nil && (had > 0 || len(env) > 0) {
+		l.dev.SetSecret(env)
+		go l.dev.Restart()
+	}
+	s.Hub.Publish(events.Event{Type: "brine", Project: p.ID, Data: "settings"})
+	if skipped == nil {
+		skipped = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "settings": len(env), "skipped": skipped})
 }
 
 // guestOf is what the agent is told about a project that came from a

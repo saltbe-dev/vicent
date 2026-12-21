@@ -88,8 +88,10 @@ const (
 
 // guestDisallowed keeps the agent out of an app's secrets: files of
 // environment variables are never read or written, whatever a request or a
-// file of the project says.
-const guestDisallowed = "Read(**/.env),Read(**/.env.*),Edit(**/.env),Edit(**/.env.*),Write(**/.env),Write(**/.env.*),MultiEdit(**/.env),MultiEdit(**/.env.*)"
+// file of the project says, and neither is /proc, where the environment of
+// the app's dev server (which may hold the settings the person lent it)
+// could be read by a process of the same user.
+const guestDisallowed = "Read(//proc/**),Read(//sys/**),Grep(//proc/**),Glob(//proc/**),Read(**/.env),Read(**/.env.*),Edit(**/.env),Edit(**/.env.*),Write(**/.env),Write(**/.env.*),MultiEdit(**/.env),MultiEdit(**/.env.*)"
 
 // Args is the CLI's command line for req (the prompt goes on stdin).
 func (r *Runner) Args(req Request, mcpConfig string) []string {

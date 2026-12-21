@@ -63,6 +63,9 @@ type Server struct {
 	live map[string]*live
 	// working counts requests that are work while they last (embedded.go).
 	working atomic.Int32
+	// settings are the settings of apps that came from sessions, lent by
+	// the person (brine.go): in memory only, by project.
+	settings map[string][]string
 }
 
 // New makes a server.

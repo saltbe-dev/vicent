@@ -4,15 +4,21 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/saltbe-dev/vicent/internal/tunnel/tunneltest"
+	"github.com/saltbe-dev/vicent/internal/ws"
 )
 
 // The bridge between a session of Brine and Vicent (docs/brine-embed.md):
@@ -775,6 +781,218 @@ func (e *embedded) waitRunning(id string) {
 		}
 		if st.Dev.State == "failed" || i > 1200 {
 			e.t.Fatalf("the app did not start: %+v\n%s", st.Dev, e.logs.String())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// The session's own ports, here: Brine opens the tunnel for a project that
+// is open in Vicent, and it ends when the project closes.
+func TestBridgeTunnel(t *testing.T) {
+	needNPM(t)
+	e := startEmbedded(t)
+	s := newSession(t, map[string]string{"package.json": fakeApp})
+	base, bundle := s.snapshot()
+	code, o := e.send(map[string]any{"link": "tunnel:/", "name": "Tunnel", "base": base}, bundle)
+	if code != http.StatusCreated {
+		t.Fatalf("open: %d %+v", code, o)
+	}
+	e.waitRunning(o.ID)
+	// The session's API: a server of the test's, reached by another port
+	// than the one both ends call it by.
+	backend, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	go func() {
+		_ = http.Serve(backend, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "from the session") }))
+	}()
+	port := freePortNumber(t)
+	hdr := http.Header{"X-Vicent-Embed": {embedSecret}}
+	dial := func(p int) (net.Conn, error) { return net.Dial("tcp", backend.Addr().String()) }
+	address := "ws://" + e.ui + "/api/brine/projects/" + o.ID + "/tunnel"
+
+	// Without the secret there is no tunnel; nor for a browser.
+	if _, err := tunneltest.Open(address, nil, dial); err == nil {
+		t.Fatal("a tunnel without the secret")
+	}
+	if _, err := tunneltest.Open(address, http.Header{"X-Vicent-Embed": {embedSecret}, "Origin": {publicPreview}}, dial); err == nil {
+		t.Fatal("a tunnel for a page")
+	}
+	peer, err := tunneltest.Open(address, hdr, dial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	uiPort, _ := strconv.Atoi(e.ui[strings.LastIndex(e.ui, ":")+1:])
+	framesPort, _ := strconv.Atoi(e.frames[strings.LastIndex(e.frames, ":")+1:])
+	said := peer.Ports(port, uiPort, framesPort)
+	for _, p := range said {
+		if p.OK != (p.Port == port) {
+			t.Errorf("port %d: %+v", p.Port, p)
+		}
+	}
+	resp, err := http.Get("http://127.0.0.1:" + strconv.Itoa(port) + "/api/products")
+	if err != nil {
+		t.Fatalf("the session's port, from Vicent's side: %v", err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(b) != "from the session" {
+		t.Errorf("through the tunnel: %q", b)
+	}
+	var st struct {
+		Open   bool `json:"open"`
+		Tunnel struct {
+			Connected bool `json:"connected"`
+			Ports     []struct {
+				Port int  `json:"port"`
+				OK   bool `json:"ok"`
+			} `json:"ports"`
+		} `json:"tunnel"`
+	}
+	e.bridgeJSON("GET", "/api/brine/projects/"+o.ID, nil, &st)
+	if !st.Open || !st.Tunnel.Connected || len(st.Tunnel.Ports) != 3 {
+		t.Errorf("state: %+v", st)
+	}
+	// Another project takes the frames: this one closes, and its tunnel with it.
+	other, _ := e.newProject("Other")
+	e.open(other)
+	select {
+	case <-peer.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the tunnel outlived its project")
+	}
+	if c, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), time.Second); err == nil {
+		c.Close()
+		t.Error("the session's port still answers here")
+	}
+	// A project that is not open has no tunnel.
+	_, err = tunneltest.Open(address, hdr, dial)
+	var he *ws.HandshakeError
+	if !errors.As(err, &he) || he.Status != http.StatusConflict {
+		t.Errorf("a tunnel for a closed project: %v", err)
+	}
+}
+
+func freePortNumber(t *testing.T) int {
+	addr := freeAddr(t)
+	n, _ := strconv.Atoi(addr[strings.LastIndex(addr, ":")+1:])
+	return n
+}
+
+// The app's settings: lent to the dev server, in memory, and nowhere else.
+func TestBridgeSettings(t *testing.T) {
+	needNPM(t)
+	e := startEmbedded(t)
+	s := newSession(t, map[string]string{"package.json": `{"name":"app","private":true,"scripts":{"dev":"echo starting with $API_KEY; exec \"$FAKEDEV\""}}` + "\n"})
+	base, bundle := s.snapshot()
+	code, o := e.send(map[string]any{"link": "env:/", "name": "Settings", "base": base}, bundle)
+	if code != http.StatusCreated {
+		t.Fatalf("open: %d %+v", code, o)
+	}
+	e.waitRunning(o.ID)
+	// Made here, so that it is nowhere but where this test puts it.
+	value := "kept-" + strings.Repeat("z9", 12)
+	var out struct {
+		Settings int      `json:"settings"`
+		Skipped  []string `json:"skipped"`
+	}
+	vars := map[string]string{"API_KEY": value, "DATABASE_URL": "postgres://u:" + value + "@127.0.0.1:5432/db", "PATH": "/evil", "NODE_OPTIONS": "--require /evil.js", "VICENT_DATA_DIR": "/evil", "not a name": "x"}
+	if code := e.bridgeJSON("POST", "/api/brine/projects/"+o.ID+"/env", map[string]any{"vars": vars}, &out); code != 200 || out.Settings != 2 || strings.Join(out.Skipped, ",") != "NODE_OPTIONS,PATH,VICENT_DATA_DIR" {
+		t.Fatalf("env: %d %+v", code, out)
+	}
+	devEnv := func() string {
+		t.Helper()
+		for i := 0; ; i++ {
+			resp, body := e.req("GET", e.frames, "/__env", nil, map[string]string{"Sec-Fetch-Dest": "iframe"})
+			if resp.StatusCode == 200 {
+				env, _, _ := strings.Cut(body, "--- request")
+				return env
+			}
+			if i > 300 {
+				t.Fatalf("the app did not come back: %d", resp.StatusCode)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	// The app starts again with them.
+	for i := 0; !strings.Contains(devEnv(), "API_KEY="+value); i++ {
+		if i > 100 {
+			t.Fatal("the dev server did not get the settings")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if env := devEnv(); !strings.Contains(env, "DATABASE_URL=postgres://") || strings.Contains(env, "PATH=/evil") || strings.Contains(env, "/evil.js") {
+		t.Errorf("the dev server's environment:\n%s", env)
+	}
+	// The agent's process does not have them.
+	st := e.askAndWait(o.ID, "DUMPENV")
+	root := filepath.Join(e.data, "projects", "settings")
+	agentEnv, _ := os.ReadFile(filepath.Join(root, "agent-env.txt"))
+	if len(agentEnv) == 0 || strings.Contains(string(agentEnv), value) || strings.Contains(string(agentEnv), "API_KEY=") {
+		t.Errorf("the agent's environment has the settings (or was not read): %d bytes", len(agentEnv))
+	}
+	args := e.askAndWait(o.ID, "DUMPARGS")
+	_ = args
+	if b, _ := os.ReadFile(filepath.Join(root, "agent-args.txt")); !strings.Contains(string(b), "Read(//proc/**)") {
+		t.Error("the agent may read /proc, where the dev server's environment is")
+	}
+	// Nowhere on the disk, in what Vicent says, or in what goes back.
+	var where []string
+	_ = filepath.WalkDir(e.data, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if b, err := os.ReadFile(p); err == nil && bytes.Contains(b, []byte(value)) {
+			where = append(where, p)
+		}
+		return nil
+	})
+	if len(where) > 0 {
+		t.Errorf("the settings were written to the disk: %v", where)
+	}
+	if strings.Contains(e.logs.String(), value) {
+		t.Error("the settings are in Vicent's log")
+	}
+	for _, path := range []string{"/api/brine/projects/" + o.ID, "/api/projects/" + o.ID, "/api/projects/" + o.ID + "/chat", "/api/projects/" + o.ID + "/screens"} {
+		var body string
+		if strings.HasPrefix(path, "/api/brine") {
+			_, b := e.bridge("GET", path, nil, "")
+			body = string(b)
+		} else {
+			_, body = e.req("GET", e.ui, path, nil, nil)
+		}
+		if strings.Contains(body, value) || strings.Contains(body, "DATABASE_URL") {
+			t.Errorf("GET %s tells the settings", path)
+		}
+	}
+	// The dev server printed one: the line Vicent keeps has it struck out.
+	var view struct {
+		Dev struct {
+			Log []string `json:"log"`
+		} `json:"dev"`
+		Brine struct {
+			Settings int `json:"settings"`
+		} `json:"brine"`
+	}
+	_, body := e.req("GET", e.ui, "/api/projects/"+o.ID, nil, nil)
+	_ = json.Unmarshal([]byte(body), &view)
+	if view.Brine.Settings != 2 || !strings.Contains(strings.Join(view.Dev.Log, "\n"), "starting with •••") {
+		t.Errorf("the page's view: settings %d, log %q", view.Brine.Settings, view.Dev.Log)
+	}
+	resp, bun := e.bridge("GET", "/api/brine/projects/"+o.ID+"/bundle", nil, "")
+	if st = e.state(o.ID); resp.StatusCode != 200 || bytes.Contains(bun, []byte(value)) || strings.Join(st.Unsent.Names, ",") != "agent-args.txt,agent-env.txt" {
+		t.Errorf("the bundle: %d, unsent %+v", resp.StatusCode, st.Unsent)
+	}
+	// Taken back: the app starts again without them.
+	if code := e.bridgeJSON("DELETE", "/api/brine/projects/"+o.ID+"/env", nil, &out); code != 200 || out.Settings != 0 {
+		t.Fatalf("env taken back: %d %+v", code, out)
+	}
+	for i := 0; strings.Contains(devEnv(), "API_KEY="); i++ {
+		if i > 100 {
+			t.Fatal("the dev server kept the settings")
 		}
 		time.Sleep(100 * time.Millisecond)
 	}

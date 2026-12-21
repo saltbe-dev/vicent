@@ -21,6 +21,7 @@ import (
 	"github.com/saltbe-dev/vicent/internal/project"
 	"github.com/saltbe-dev/vicent/internal/state"
 	"github.com/saltbe-dev/vicent/internal/tokens"
+	"github.com/saltbe-dev/vicent/internal/tunnel"
 	"github.com/saltbe-dev/vicent/internal/webapp"
 )
 
@@ -35,6 +36,8 @@ type live struct {
 	mu   sync.Mutex
 	run  *run
 	last *lastRun
+	// tunnel is the way to the session's own ports, while Brine keeps it.
+	tunnel *tunnel.Tunnel
 	// health is what is known about each frame's page (screens.go).
 	health map[string]health
 	chat   []agent.Message
@@ -411,6 +414,10 @@ type linkView struct {
 	// Direct: elements carry their place in the source, so a click's worth
 	// of change is written at once. Without it such changes go to the agent.
 	Direct bool `json:"direct"`
+	// Tunnel is the way to the session's own ports.
+	Tunnel tunnelView `json:"tunnel"`
+	// Settings is how many of the app's settings Vicent holds now.
+	Settings int `json:"settings"`
 }
 
 func (s *Server) linkOf(ctx context.Context, p state.Project) *linkView {
@@ -430,6 +437,8 @@ func (s *Server) linkOf(ctx context.Context, p state.Project) *linkView {
 	if app, err := webapp.Detect(p.Repo(), p.Dir); err == nil {
 		v.App, v.Direct = app.Label, app.Wrapped
 	}
+	v.Tunnel = tunnelOf(s.liveOf(p.ID))
+	v.Settings = len(s.settingsOf(p.ID))
 	return v
 }
 
@@ -536,6 +545,7 @@ func (s *Server) open(p state.Project) (*live, error) {
 		s.Hub.Publish(events.Event{Type: "dev", Project: p.ID, Data: st})
 	}, OnInstalled: func() { s.keepInstall(p) }}
 	s.guestDev(l.dev, p)
+	l.dev.Secret = s.settings[p.ID]
 	s.live[p.ID] = l
 	l.dev.Start()
 	if s.Shared != nil {
@@ -612,6 +622,7 @@ func (s *Server) handOver(p state.Project) error {
 		delete(s.live, id)
 		s.Shared.SetProject("")
 		// Its dev server stops in the background: the port is already free of it.
+		l.closeTunnel()
 		go l.dev.Stop()
 		s.Hub.Publish(events.Event{Type: "dev", Project: id, Data: devserver.Status{State: devserver.StateStopped}})
 	}
@@ -637,6 +648,7 @@ func (s *Server) closeLive(id string) {
 		l.run.cancel()
 	}
 	l.mu.Unlock()
+	l.closeTunnel()
 	l.dev.Stop()
 	if l.preview.Shared() {
 		if l.preview.Project() == id {
