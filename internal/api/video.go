@@ -292,9 +292,14 @@ func (s *Server) removeVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	delete(vs.chats, id)
 	vs.mu.Unlock()
+	v, _ := vs.Store.Get(id)
 	if err := vs.Store.Remove(id); err != nil {
 		videoErr(w, err)
 		return
+	}
+	// A video the browser sent is Vicent's own copy, kept for nothing else.
+	if s.uploaded(v.Path) {
+		os.Remove(v.Path)
 	}
 	s.Hub.Publish(events.Event{Type: "video.removed", Data: map[string]string{"id": id}})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

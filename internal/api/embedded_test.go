@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -568,5 +569,73 @@ func TestEmbeddedVideoUploadAndDownload(t *testing.T) {
 	}
 	if c, _, _ := e.raw("/api/video/exports/nope/file", nil); c != http.StatusNotFound {
 		t.Errorf("no such export: %d", c)
+	}
+
+	// Removing a video the browser sent removes Vicent's copy of it: there
+	// is no other use for it. The export stays, to download.
+	if c := e.do("DELETE", "/api/video/videos/"+id, nil, nil); c != 200 {
+		t.Fatalf("remove: %d", c)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "My clip.mp4")); !os.IsNotExist(err) {
+		t.Errorf("the sent video stayed after it was removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "My clip (2).mp4")); err != nil {
+		t.Errorf("another video went with it: %v", err)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Errorf("the export went with the video: %v", err)
+	}
+}
+
+// Inside Brine a batch of photos needs no folder typed: it stays with
+// Vicent and is taken as one .zip.
+func TestEmbeddedBatchDownload(t *testing.T) {
+	e := newEnv(t)
+	var ph struct{ ID string }
+	if c := e.send("/api/image/photos?name=beach.jpg", phoneJPEG(t, 300, 200), &ph); c != 201 {
+		t.Fatalf("photo: %d", c)
+	}
+	recipe := map[string]any{"adjust": map[string]any{"exposure": 0.5}}
+	req := map[string]any{"photos": []string{ph.ID}, "recipe": recipe}
+	// Outside Brine the folder is the person's to choose.
+	if c := e.do("POST", "/api/image/batches", req, nil); c == 202 {
+		t.Fatalf("a batch with no folder, outside Brine: %d", c)
+	}
+	if err := e.srv.Embedded(embed.New(embedSecret, "127.0.0.1:0"), e.data); err != nil {
+		t.Fatal(err)
+	}
+	var started api.Batch
+	if c := e.do("POST", "/api/image/batches", req, &started); c != 202 {
+		t.Fatalf("start: %d", c)
+	}
+	if !strings.HasPrefix(started.Out, filepath.Join(e.srv.Media, "photos")+string(filepath.Separator)) {
+		t.Errorf("the batch went to %s", started.Out)
+	}
+	done := waitBatch(e, started.ID)
+	if len(done.Files) != 1 {
+		t.Fatalf("batch: %+v", done)
+	}
+	want, _ := os.ReadFile(done.Files[0].Path)
+	c, body, h := e.raw("/api/image/batches/"+started.ID+"/zip", nil)
+	if c != 200 || h.Get("Content-Type") != "application/zip" || !strings.HasPrefix(h.Get("Content-Disposition"), "attachment") {
+		t.Fatalf("zip: %d %v", c, h)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil || len(zr.File) != 1 || zr.File[0].Name != filepath.Base(done.Files[0].Path) {
+		t.Fatalf("zip: %v %v", err, zr)
+	}
+	f, _ := zr.File[0].Open()
+	got, _ := io.ReadAll(f)
+	f.Close()
+	if !bytes.Equal(got, want) {
+		t.Errorf("the photo in the zip is not the exported one: %d of %d bytes", len(got), len(want))
+	}
+	// A photo changed since is the person's now: not sent as the batch's.
+	os.WriteFile(done.Files[0].Path, []byte("changed"), 0o644)
+	if c, _, _ := e.raw("/api/image/batches/"+started.ID+"/zip", nil); c != http.StatusNotFound {
+		t.Errorf("zip of changed files: %d", c)
+	}
+	if c, _, _ := e.raw("/api/image/batches/nope/zip", nil); c != http.StatusNotFound {
+		t.Errorf("no such batch: %d", c)
 	}
 }

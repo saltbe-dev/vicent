@@ -42,6 +42,7 @@ func (s *Server) editRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/image/batches", s.startBatch)
 	mux.HandleFunc("DELETE /api/image/batches/{id}", s.stopBatch)
 	mux.HandleFunc("POST /api/image/batches/{id}/undo", s.undoBatch)
+	mux.HandleFunc("GET /api/image/batches/{id}/zip", s.downloadBatch)
 }
 
 // editView is a photo's history as the UI shows it.
@@ -628,6 +629,11 @@ func (s *Server) startBatch(w http.ResponseWriter, r *http.Request) {
 	if len(items) == 0 {
 		writeErr(w, http.StatusBadRequest, errors.New("there are no photos there (JPEG, PNG, WebP or TIFF)"))
 		return
+	}
+	if strings.TrimSpace(in.Out) == "" && s.Media != "" {
+		// Inside Brine nobody types a folder: the photos stay with Vicent,
+		// each batch in its own folder, and are taken with Download.
+		in.Out = filepath.Join(s.Media, "photos", time.Now().UTC().Format("2006-01-02 150405"))
 	}
 	out, err := s.allowedDir(in.Out)
 	if err != nil {

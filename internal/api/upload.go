@@ -1,6 +1,7 @@
 package api
 
 import (
+	"archive/zip"
 	"errors"
 	"fmt"
 	"io"
@@ -9,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/saltbe-dev/vicent/internal/events"
+	"github.com/saltbe-dev/vicent/internal/presets"
 	"github.com/saltbe-dev/vicent/internal/video"
 )
 
@@ -107,6 +110,65 @@ func (s *Server) uploadVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Hub.Publish(events.Event{Type: "video", Data: v})
 	writeJSON(w, http.StatusAccepted, v)
+}
+
+// downloadBatch sends the photos a batch wrote, as one .zip, to keep on the
+// person's own device. A photo changed since it was written is left out: it
+// is not the batch's any more.
+func (s *Server) downloadBatch(w http.ResponseWriter, r *http.Request) {
+	im := s.images(w)
+	if im == nil {
+		return
+	}
+	im.mu.Lock()
+	b := im.batch(r.PathValue("id"))
+	var files []presets.Written
+	if b != nil && !b.Running && b.Undone == nil {
+		files = append(files, b.Files...)
+	}
+	im.mu.Unlock()
+	var paths []string
+	for _, f := range files {
+		real, err := s.allowedDir(f.Path)
+		if err != nil || !f.Unchanged() {
+			continue
+		}
+		paths = append(paths, real)
+	}
+	if len(paths) == 0 {
+		writeErr(w, http.StatusNotFound, errors.New("these photos are not there any more: export them again"))
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "Vicent photos.zip"}))
+	h.Set("Content-Type", "application/zip")
+	h.Set("Cache-Control", "no-store")
+	zw := zip.NewWriter(w)
+	defer zw.Close()
+	for _, p := range paths {
+		f, err := os.Open(p)
+		if err != nil {
+			continue
+		}
+		// JPEGs do not get smaller: stored as they are.
+		if out, err := zw.CreateHeader(&zip.FileHeader{Name: filepath.Base(p), Method: zip.Store, Modified: time.Now()}); err == nil {
+			_, err = io.Copy(out, f)
+			if err != nil {
+				f.Close()
+				return
+			}
+		}
+		f.Close()
+	}
+}
+
+// uploaded is whether path is a video the browser sent (Vicent's own copy,
+// not a file of the person's).
+func (s *Server) uploaded(path string) bool {
+	if s.Media == "" {
+		return false
+	}
+	return filepath.Dir(path) == filepath.Join(s.Media, "videos")
 }
 
 // cleanUploadName is a file's own name, without any folder.
