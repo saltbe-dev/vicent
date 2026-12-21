@@ -251,12 +251,12 @@ func TestEmbeddedGate(t *testing.T) {
 		t.Errorf("a refused request made a project: %+v", list)
 	}
 
-	// The secret is in no log, and its file is as Brine left it.
+	// The secret is in no log, and its file went when it was read.
 	if logs := e.logs.String(); strings.Contains(logs, embedSecret) || strings.Contains(logs, e.secretFile) {
 		t.Errorf("the log tells the secret or its file:\n%s", logs)
 	}
-	if st, err := os.Stat(e.secretFile); err != nil || st.Mode().Perm() != 0o600 {
-		t.Errorf("the secret's file: %v %v", st, err)
+	if _, err := os.Stat(e.secretFile); !os.IsNotExist(err) {
+		t.Errorf("the secret's file is still there: %v", err)
 	}
 	// No sign-in link to hand out.
 	sock := filepath.Join(e.data, "vicent.sock")

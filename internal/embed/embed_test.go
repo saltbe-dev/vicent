@@ -27,6 +27,11 @@ func TestLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The file is gone as soon as it was read: code that runs later as the
+	// same user (a project's) has nothing to read.
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Errorf("the secret's file is still there: %v", err)
+	}
 	// What Vicent starts after this (a dev server, the agent) inherits
 	// neither the secret nor the way to its file.
 	out, err := exec.Command("env").Output()
@@ -87,6 +92,24 @@ func TestLoadRefuses(t *testing.T) {
 		}
 		if file != "" && strings.Contains(err.Error(), file) || strings.Contains(err.Error(), secret) {
 			t.Errorf("%s: the error tells too much: %v", name, err)
+		}
+	}
+	// A file that cannot be deleted would stay for a project's code to
+	// read: Vicent does not start.
+	if os.Getuid() != 0 {
+		locked := filepath.Join(dir, "locked")
+		os.Mkdir(locked, 0o700)
+		stuck := filepath.Join(locked, "stuck")
+		os.WriteFile(stuck, []byte(secret), 0o600)
+		os.Chmod(locked, 0o500)
+		t.Cleanup(func() { os.Chmod(locked, 0o700) })
+		t.Setenv(EnvEmbedded, "1")
+		t.Setenv(EnvSecretFile, stuck)
+		c, err := Load()
+		if err == nil || c != nil {
+			t.Error("started with a secret's file it could not delete")
+		} else if strings.Contains(err.Error(), stuck) || strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "deleted") {
+			t.Errorf("the error: %v", err)
 		}
 	}
 	t.Setenv(EnvEmbedded, "1")

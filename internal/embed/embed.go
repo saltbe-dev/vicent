@@ -53,9 +53,9 @@ type Config struct {
 func Enabled() bool { return os.Getenv(EnvEmbedded) == "1" }
 
 // Load reads the embedded mode from the environment (nil when it is off).
-// The secret is read from its file and the file's name leaves the
-// environment, so that nothing Vicent starts (a project's dev server, the
-// agent) inherits the way to it.
+// The secret is read from its file, the file is deleted, and the file's
+// name leaves the environment, so that nothing Vicent starts (a project's
+// dev server, the agent) has a way to it.
 func Load() (*Config, error) {
 	if !Enabled() {
 		return nil, nil
@@ -75,6 +75,12 @@ func Load() (*Config, error) {
 	b, err := os.ReadFile(file)
 	if err != nil {
 		return nil, fmt.Errorf("the embed secret's file cannot be read: %w", pathless(err))
+	}
+	// The file goes as soon as it is read, before any port opens and before
+	// any code of a project runs: that code runs as the same user and could
+	// read it otherwise. A file that stays is a reason not to start.
+	if err := os.Remove(file); err != nil {
+		return nil, fmt.Errorf("the embed secret's file could not be deleted after reading it, so Vicent does not start: %w", pathless(err))
 	}
 	secret := strings.TrimSpace(string(b))
 	if len(secret) < MinSecret || strings.ContainsAny(secret, " \t\r\n") {
