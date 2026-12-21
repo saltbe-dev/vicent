@@ -1264,3 +1264,41 @@ func TestTunnelAwaited(t *testing.T) {
 		t.Errorf("after the wait: %+v", sc)
 	}
 }
+
+// While Vicent installs the app's packages, the lockfile the install
+// writes is not a change made outside Vicent: the bundle for the session
+// waits for the install, so it never carries it, and the head it names is
+// the one Brine saw.
+func TestBundleWaitsForInstall(t *testing.T) {
+	bin := t.TempDir()
+	// A slow npm that rewrites the lockfile, as a real install may.
+	os.WriteFile(filepath.Join(bin, "npm"), []byte(`#!/bin/sh
+case "$1" in
+install|ci) echo '{"lockfileVersion":3,"rewritten":true}' > package-lock.json; sleep 3; mkdir -p node_modules ;;
+run) exec "$FAKEDEV" ;;
+esac
+`), 0o755)
+	e := startEmbeddedWith(t, "PATH="+bin+":"+os.Getenv("PATH"))
+	s := newSession(t, map[string]string{
+		"package.json":      `{"name":"app","private":true,"scripts":{"dev":"vite"}}` + "\n",
+		"package-lock.json": `{"lockfileVersion":3}` + "\n",
+	})
+	base, bundle := s.snapshot()
+	code, o := e.send(map[string]any{"link": "install:/", "name": "Install", "base": base, "paths": []string{"/"}}, bundle)
+	if code != http.StatusCreated {
+		t.Fatalf("open: %d %+v", code, o)
+	}
+	for i := 0; e.state(o.ID).Dev.State != "installing"; i++ {
+		if i > 200 {
+			t.Skip("the install was never seen running")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	resp, body := e.bridge("GET", "/api/brine/projects/"+o.ID+"/bundle", nil, "")
+	if head := resp.Header.Get("X-Vicent-Head"); head != base || resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("the bundle during the install: %d head %s (base %s) %d bytes", resp.StatusCode, head, base, len(body))
+	}
+	if st := e.state(o.ID); st.Head != base || st.Unsent.Files != 0 {
+		t.Fatalf("after the install: %+v", st)
+	}
+}

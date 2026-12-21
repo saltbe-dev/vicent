@@ -299,6 +299,9 @@ func (s *Server) execute(ctx context.Context, l *live, p state.Project, rn *run,
 			go s.probe(p, l, st.Port)
 		}
 	}
+	// Vicent's own install writes a lockfile, which it takes back after:
+	// not a change made outside Vicent, and never sent to a session.
+	waitInstalled(ctx, l)
 	unlock := lockProject(p.ID)
 	// Changes made outside Vicent (an editor) become their own step first,
 	// so this request's undo undoes only this request.

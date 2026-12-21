@@ -708,6 +708,10 @@ func (s *Server) bridgeBundle(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	// What Vicent's own install is writing is not the app's change.
+	if l := s.liveOf(p.ID); l != nil {
+		waitInstalled(r.Context(), l)
+	}
 	unlock := lockProject(p.ID)
 	defer unlock()
 	root := p.Repo()

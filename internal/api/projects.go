@@ -771,6 +771,17 @@ func (s *Server) presets(w http.ResponseWriter, r *http.Request) {
 // node_modules.
 var installFiles = map[string]bool{"package-lock.json": true}
 
+// waitInstalled waits (a few minutes at most) while Vicent installs the
+// app's packages: the install writes a lockfile that keepInstall takes back
+// or records once it ends, so what is changed meanwhile is not the app's.
+// It must be called without the project's lock, which keepInstall takes.
+func waitInstalled(ctx context.Context, l *live) {
+	deadline := time.Now().Add(5 * time.Minute)
+	for l.dev.Status().State == devserver.StateInstalling && time.Now().Before(deadline) && ctx.Err() == nil {
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
 // keepInstall records what Vicent's install of the packages wrote, so it
 // does not show up as a change made outside Vicent: in the project's first
 // commit while the project is new, else as a step of its own.
