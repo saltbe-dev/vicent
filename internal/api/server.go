@@ -129,6 +129,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/projects/{id}/tokens", s.setToken)
 	mux.HandleFunc("GET /api/projects/{id}/components", s.listComponents)
 	mux.HandleFunc("POST /api/projects/{id}/ask", s.ask)
+	mux.HandleFunc("GET /api/projects/{id}/routes", s.appRoutes)
 	mux.HandleFunc("POST /api/attach/{scope}", s.addAttachment)
 	mux.HandleFunc("GET /api/attach/{scope}/{aid}", s.getAttachment)
 	mux.HandleFunc("DELETE /api/attach/{scope}/{aid}", s.removeAttachment)

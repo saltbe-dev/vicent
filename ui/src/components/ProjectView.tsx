@@ -819,6 +819,7 @@ export function ProjectView({ id }: { id: string }) {
         <AddFrame
           presets={pv.presets}
           taken={frames.map((f) => f.id)}
+          app={pv.brine ? id : undefined}
           onClose={() => setAdding(false)}
           onAdd={async (f) => {
             await api.addFrame(id, f);

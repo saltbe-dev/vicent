@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"github.com/saltbe-dev/vicent/internal/webapp"
 	"net/http"
 	"sync"
 
@@ -218,4 +219,15 @@ func (s *Server) removeFrame(w http.ResponseWriter, r *http.Request) {
 		cfg.Frames = append(cfg.Frames[:i], cfg.Frames[i+1:]...)
 		return "Remove frame “" + name + "”", project.Save(s.mustDir(r), cfg)
 	})
+}
+
+// appRoutes: GET /api/projects/{id}/routes, the pages the app's code
+// names, for "+ Frame" in an app that came from a session.
+func (s *Server) appRoutes(w http.ResponseWriter, r *http.Request) {
+	p, err := s.project(r.PathValue("id"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"routes": webapp.Routes(p.Dir)})
 }

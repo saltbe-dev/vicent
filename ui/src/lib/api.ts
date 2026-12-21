@@ -243,7 +243,8 @@ export const api = {
   deleteForGood: (id: string) => call<{ ok: boolean }>("DELETE", `/api/trash/${id}`),
   open: (id: string) => call<ProjectView>("POST", `/api/projects/${id}/open`),
   trust: (id: string) => call<{ ok: boolean }>("POST", `/api/projects/${id}/trust`),
-  addFrame: (id: string, f: { id: string; name: string; preset?: string; width?: number; height?: number }) =>
+  routes: (id: string) => call<{ routes: string[] }>("GET", `/api/projects/${id}/routes`),
+  addFrame: (id: string, f: { id: string; name: string; preset?: string; width?: number; height?: number; path?: string }) =>
     call<{ frames: Frame[] }>("POST", `/api/projects/${id}/frames`, f),
   updateFrame: (id: string, fid: string, f: Partial<Omit<Frame, "id">> & { preset?: string }) =>
     call<{ frames: Frame[] }>("PATCH", `/api/projects/${id}/frames/${fid}`, f),

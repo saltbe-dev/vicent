@@ -1,5 +1,5 @@
-import { useState } from "react";
-import type { Preset } from "../lib/api";
+import { useEffect, useState } from "react";
+import { api, type Preset } from "../lib/api";
 import { Modal } from "./Modal";
 
 /** A link to a frame in a Figma file (Copy link to selection). */
@@ -17,10 +17,18 @@ export function AddFrame(p: {
   presets: Preset[];
   taken: string[];
   onClose: () => void;
-  onAdd: (f: { id: string; name: string; preset: string }) => Promise<void>;
+  onAdd: (f: { id: string; name: string; preset: string; path?: string }) => Promise<void>;
+  /** The app came from a session: a frame can be another of its pages (the project's id). */
+  app?: string;
   onFigma: (url: string, name: string) => Promise<void>;
 }) {
-  const [mode, setMode] = useState<"new" | "figma">("new");
+  const [mode, setMode] = useState<"new" | "figma" | "page">(p.app ? "page" : "new");
+  const [path, setPath] = useState("/");
+  const [routes, setRoutes] = useState<string[]>([]);
+  useEffect(() => {
+    if (p.app) api.routes(p.app).then((r) => setRoutes(r.routes), () => undefined);
+  }, [p.app]);
+  const pathOK = /^\/[^\s?#]*$/.test(path.trim()) && !path.trim().startsWith("//");
   const [link, setLink] = useState("");
   const [name, setName] = useState("");
   const [preset, setPreset] = useState(p.presets[0]?.id ?? "phone");
@@ -39,6 +47,11 @@ export function AddFrame(p: {
       onClose={p.onClose}
       header={
         <span className="flex items-center rounded-full border border-[var(--line)] p-0.5">
+          {p.app && (
+            <button type="button" className="seg" aria-pressed={mode === "page"} onClick={() => setMode("page")}>
+              Page of the app
+            </button>
+          )}
           <button type="button" className="seg" aria-pressed={mode === "new"} onClick={() => setMode("new")}>
             Blank
           </button>
@@ -57,7 +70,11 @@ export function AddFrame(p: {
             if (figmaLink(link)) p.onFigma(link.trim(), name.trim()).catch((err: Error) => setError(err.message));
             return;
           }
-          p.onAdd({ id, name: name.trim(), preset }).catch((err: Error) => setError(err.message));
+          if (mode === "page" && !pathOK) {
+            setError("Give the page's address in the app, starting with /: /account");
+            return;
+          }
+          p.onAdd({ id, name: name.trim(), preset, path: mode === "page" ? path.trim() : undefined }).catch((err: Error) => setError(err.message));
         }}
       >
         <label htmlFor="frame-name" className="mb-1.5 block text-[12.5px] text-[var(--t2)]">
@@ -87,22 +104,43 @@ export function AddFrame(p: {
             </p>
           </>
         ) : (
+        <>
+        {mode === "page" && (
+          <div className="mb-3">
+            <label htmlFor="frame-path" className="mb-1.5 block text-[12.5px] text-[var(--t2)]">
+              Its address in the app
+            </label>
+            <input id="frame-path" className="input" placeholder="/account" value={path} aria-invalid={!pathOK} onChange={(e) => setPath(e.target.value)} />
+            {routes.length > 0 && (
+              <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Pages found in the app's code">
+                {routes.map((r) => (
+                  <li key={r}>
+                    <button type="button" className="btn btn-small" aria-pressed={path === r} onClick={() => setPath(r)}>
+                      {r}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
         <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3" role="group" aria-label="Size">
           {p.presets.map((pr) => (
             <button
               key={pr.id}
               type="button"
               aria-pressed={preset === pr.id}
-              className="btn h-auto flex-col items-start gap-0 rounded-2xl px-3 py-2"
+              className="btn h-auto min-w-0 flex-col items-start gap-0 rounded-2xl px-3 py-2 text-left whitespace-normal"
               onClick={() => setPreset(pr.id)}
             >
-              <span>{pr.name}</span>
+              <span className="[overflow-wrap:anywhere]">{pr.name}</span>
               <span className="text-[11.5px] text-[var(--t3)]">
                 {pr.width}×{pr.height}
               </span>
             </button>
           ))}
         </div>
+        </>
         )}
         {error && (
           <p className="mb-3 text-[13px] text-[var(--danger)]" role="alert">
