@@ -36,7 +36,7 @@ const lookDisallowed = "Bash,Edit,MultiEdit,Write,NotebookEdit,WebFetch,WebSearc
 func (r *Runner) Look(ctx context.Context, dir, prompt string) (string, error) {
 	bin, err := exec.LookPath(r.Bin)
 	if err != nil {
-		return "", fmt.Errorf("Claude Code was not found (%s): install it and sign in, then try again", r.Bin)
+		return "", errors.New(r.missingHelp())
 	}
 	cfg := filepath.Join(dir, ".mcp-none.json")
 	if err := os.WriteFile(cfg, []byte(`{"mcpServers":{}}`), 0o600); err != nil {
@@ -73,6 +73,8 @@ func (r *Runner) Look(ctx context.Context, dir, prompt string) (string, error) {
 		}
 	}
 	switch {
+	case res.Type == "result" && res.IsError && signedOut(res.Result):
+		return "", errors.New(r.signInHelp())
 	case res.Type == "result" && (res.IsError || (res.Subtype != "" && res.Subtype != "success")):
 		return "", errors.New(firstNonEmpty(res.Result, "Claude Code stopped with an error ("+res.Subtype+")"))
 	case res.Type == "result":
@@ -81,6 +83,9 @@ func (r *Runner) Look(ctx context.Context, dir, prompt string) (string, error) {
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
 			msg = err.Error()
+		}
+		if signedOut(msg) {
+			return "", errors.New(r.signInHelp())
 		}
 		return "", fmt.Errorf("Claude Code failed: %s", lastLines(msg, 5))
 	}

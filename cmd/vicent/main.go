@@ -27,6 +27,7 @@ import (
 
 	"github.com/saltbe-dev/vicent/internal/agent"
 	"github.com/saltbe-dev/vicent/internal/api"
+	"github.com/saltbe-dev/vicent/internal/embed"
 	"github.com/saltbe-dev/vicent/internal/events"
 	"github.com/saltbe-dev/vicent/internal/mcpserver"
 	"github.com/saltbe-dev/vicent/internal/paths"
@@ -35,6 +36,7 @@ import (
 	"github.com/saltbe-dev/vicent/internal/video"
 )
 
+// version is the build's version: scripts/build-linux.sh sets it.
 var version = "0.1.0-dev"
 
 const usage = `Vicent: your AI creative copilot.
@@ -101,6 +103,12 @@ func up(args []string) error {
 	fs := flag.NewFlagSet("up", flag.ExitOnError)
 	listen := fs.String("listen", envOr("VICENT_LISTEN", "127.0.0.1:7633"), "web UI address (this computer only)")
 	_ = fs.Parse(args)
+	// Inside Brine (docs/brine-embed.md). Read first: the way to the secret
+	// leaves the environment before anything else is started.
+	emb, err := embed.Load()
+	if err != nil {
+		return err
+	}
 	host, _, err := net.SplitHostPort(*listen)
 	if err != nil || (host != "127.0.0.1" && host != "localhost") {
 		return errors.New("--listen must be on 127.0.0.1: Vicent is reached only from this computer for now")
@@ -141,6 +149,12 @@ func up(args []string) error {
 	if err := srv.OpenVideos(filepath.Join(dir, "videos"), ff); err != nil {
 		return err
 	}
+	if emb != nil {
+		runner.Embedded = true
+		if err := srv.Embedded(emb, dir); err != nil {
+			return err
+		}
+	}
 
 	wl, err := net.Listen("tcp", *listen)
 	if err != nil {
@@ -162,8 +176,12 @@ func up(args []string) error {
 	ctl := &http.Server{Handler: srv.Control(), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = web.Serve(wl) }()
 	go func() { _ = ctl.Serve(cl) }()
-	log.Info("vicent is up", "ui", srv.UIOrigin(), "data", dir)
-	fmt.Fprintln(os.Stderr, "Open the UI with `vicent ui --open` (or the desktop app).")
+	if emb != nil {
+		log.Info("vicent is up inside Brine", "ui", srv.UIOrigin(), "frames", srv.Shared.Origin(), "data", dir)
+	} else {
+		log.Info("vicent is up", "ui", srv.UIOrigin(), "data", dir)
+		fmt.Fprintln(os.Stderr, "Open the UI with `vicent ui --open` (or the desktop app).")
+	}
 	<-ctx.Done()
 	log.Info("stopping")
 	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

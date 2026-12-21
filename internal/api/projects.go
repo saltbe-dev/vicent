@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -65,6 +67,8 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusNotFound, err)
 	case errors.Is(err, folders.ErrNotAllowed):
 		writeErr(w, http.StatusForbidden, err)
+	case errors.As(err, new(ErrOtherBusy)):
+		writeErr(w, http.StatusConflict, err)
 	case errors.Is(err, errBusy), errors.Is(err, project.ErrExists), errors.Is(err, project.ErrNotEmpty), errors.Is(err, gitx.ErrConflict):
 		writeErr(w, http.StatusConflict, err)
 	case errors.Is(err, gitx.ErrTampered):
@@ -268,6 +272,10 @@ func (s *Server) CreateProject(ctx context.Context, name, dir string) (state.Pro
 	if name == "" || len(name) > 80 {
 		return state.Project{}, errors.New("give the project a name (at most 80 characters)")
 	}
+	if dir == "" && s.Home != "" {
+		// Inside Brine the project goes into Vicent's own folder: nobody types a path.
+		dir = freeDir(s.Home, name)
+	}
 	if !filepath.IsAbs(dir) {
 		return state.Project{}, errors.New("Give the folder's full path, like /home/you/design.")
 	}
@@ -377,7 +385,7 @@ type view struct {
 	Tampered bool             `json:"tampered,omitempty"`
 }
 
-func (s *Server) viewOf(p state.Project) (view, error) {
+func (s *Server) viewOf(r *http.Request, p state.Project) (view, error) {
 	cfg, err := project.Load(p.Dir)
 	if err != nil {
 		return view{}, err
@@ -391,6 +399,10 @@ func (s *Server) viewOf(p state.Project) (view, error) {
 	if l != nil {
 		v.Dev = l.dev.Status()
 		v.Preview = l.preview.Origin()
+		if s.Embed != nil {
+			// The frames as the browser reaches them: through Brine's proxy.
+			v.Preview = originsOf(r).Preview
+		}
 		l.mu.Lock()
 		if l.run != nil {
 			rv := l.run.view()
@@ -407,7 +419,7 @@ func (s *Server) getProject(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	v, err := s.viewOf(p)
+	v, err := s.viewOf(r, p)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -426,7 +438,7 @@ func (s *Server) openProject(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	v, err := s.viewOf(p)
+	v, err := s.viewOf(r, p)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -445,8 +457,16 @@ func (s *Server) open(p state.Project) (*live, error) {
 		l.dev.Start()
 		return l, nil
 	}
-	pv, err := preview.Open(s.UIOrigin(), CookieName)
-	if err != nil {
+	var pv *preview.Preview
+	if s.Shared != nil {
+		// Inside Brine one project has the frames' port: this one takes it
+		// from the one that had it.
+		if err := s.handOver(p); err != nil {
+			return nil, err
+		}
+		pv = s.Shared
+		pv.SetProject(p.ID)
+	} else if pv, err = preview.Open(s.UIOrigin(), CookieName); err != nil {
 		return nil, err
 	}
 	l := &live{id: p.ID, dir: p.Dir, preview: pv}
@@ -467,7 +487,49 @@ func (s *Server) open(p state.Project) (*live, error) {
 	}, OnInstalled: func() { s.keepInstall(p) }}
 	s.live[p.ID] = l
 	l.dev.Start()
+	if s.Shared != nil {
+		s.Hub.Publish(events.Event{Type: "open", Data: map[string]string{"project": p.ID, "name": p.Name}})
+	}
 	return l, nil
+}
+
+// ErrOtherBusy is another project still working when this one asks for the
+// frames' port.
+type ErrOtherBusy struct{ Name string }
+
+func (e ErrOtherBusy) Error() string {
+	return "“" + e.Name + "” is still working on a request. Wait for it to finish, or stop it there, then open this project."
+}
+
+// handOver closes the project that has the frames' port, for p to take it.
+// A project in the middle of a request keeps the port. s.mu is held.
+func (s *Server) handOver(p state.Project) error {
+	for id, l := range s.live {
+		if id == p.ID {
+			continue
+		}
+		l.mu.Lock()
+		busy := l.run != nil
+		l.mu.Unlock()
+		if busy {
+			name := id
+			if other, err := s.Store.Project(id); err == nil {
+				name = other.Name
+			}
+			return ErrOtherBusy{Name: name}
+		}
+	}
+	for id, l := range s.live {
+		if id == p.ID {
+			continue
+		}
+		delete(s.live, id)
+		s.Shared.SetProject("")
+		// Its dev server stops in the background: the port is already free of it.
+		go l.dev.Stop()
+		s.Hub.Publish(events.Event{Type: "dev", Project: id, Data: devserver.Status{State: devserver.StateStopped}})
+	}
+	return nil
 }
 
 func (s *Server) liveOf(id string) *live {
@@ -490,6 +552,12 @@ func (s *Server) closeLive(id string) {
 	}
 	l.mu.Unlock()
 	l.dev.Stop()
+	if l.preview.Shared() {
+		if l.preview.Project() == id {
+			l.preview.SetProject("")
+		}
+		return
+	}
 	_ = l.preview.Close()
 }
 
@@ -503,6 +571,9 @@ func (s *Server) Close() {
 	s.mu.Unlock()
 	for _, id := range ids {
 		s.closeLive(id)
+	}
+	if s.Shared != nil {
+		_ = s.Shared.Close()
 	}
 }
 
@@ -619,4 +690,24 @@ func (s *Server) keepInstall(p state.Project) {
 func isStart(subject string) bool {
 	s, ok := strings.CutPrefix(subject, gitx.Prefix)
 	return ok && (strings.HasPrefix(s, "New project “") || s == "Start of the design history" || s == "Add vicent.json")
+}
+
+var notSlug = regexp.MustCompile(`[^a-z0-9]+`)
+
+// freeDir is a folder in home named after a project, not yet there.
+func freeDir(home, name string) string {
+	base := strings.Trim(notSlug.ReplaceAllString(strings.ToLower(name), "-"), "-")
+	if len(base) > 40 {
+		base = strings.Trim(base[:40], "-")
+	}
+	if base == "" {
+		base = "project"
+	}
+	dir := filepath.Join(home, base)
+	for n := 2; ; n++ {
+		if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+			return dir
+		}
+		dir = filepath.Join(home, base+"-"+strconv.Itoa(n))
+	}
 }

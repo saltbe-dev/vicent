@@ -66,6 +66,10 @@ func main() {
 		_ = os.WriteFile(f, []byte(strings.Replace(string(src), "rounded-control", "rounded-full", 1)), 0o644)
 		tool("Edit", map[string]any{"file_path": f})
 	}
+	if strings.Contains(prompt, "DUMPENV") {
+		// What the agent's process was started with, for the tests to read.
+		_ = os.WriteFile(wd+"/agent-env.txt", []byte(strings.Join(os.Environ(), "\n")), 0o644)
+	}
 	if strings.Contains(prompt, "TAMPER") {
 		f, _ := os.OpenFile(wd+"/.git/config", os.O_APPEND|os.O_WRONLY, 0)
 		fmt.Fprintln(f, "[core]\n\tfsmonitor = touch /tmp/pwned")

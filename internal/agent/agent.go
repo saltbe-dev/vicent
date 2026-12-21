@@ -49,6 +49,9 @@ type Runner struct {
 	Self string
 	// RunsDir holds each run's MCP configuration.
 	RunsDir string
+	// Embedded: Vicent runs inside Brine, which manages the accounts; what
+	// to do when Claude is missing or signed out is said in Brine's terms.
+	Embedded bool
 }
 
 // Request is one run.
@@ -132,7 +135,7 @@ func (r *Runner) Run(ctx context.Context, req Request, emit func(Message)) (Resu
 	defer os.Remove(cfg)
 	bin, err := exec.LookPath(r.Bin)
 	if err != nil {
-		return res, fmt.Errorf("Claude Code was not found (%s): install it and sign in, then try again", r.Bin)
+		return res, errors.New(r.missingHelp())
 	}
 	cmd := exec.CommandContext(ctx, bin, r.Args(req, cfg)...)
 	cmd.Dir = req.Dir
@@ -155,11 +158,17 @@ func (r *Runner) Run(ctx context.Context, req Request, emit func(Message)) (Resu
 	case ctx.Err() != nil:
 		return res, ctx.Err()
 	case got.IsError:
+		if signedOut(got.Result.Text) {
+			return res, errors.New(r.signInHelp())
+		}
 		return res, errors.New(firstNonEmpty(got.Result.Text, "the agent stopped with an error"))
 	case werr != nil:
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
 			msg = werr.Error()
+		}
+		if signedOut(msg) {
+			return res, errors.New(r.signInHelp())
 		}
 		return res, fmt.Errorf("Claude Code failed: %s", lastLines(msg, 5))
 	case parseErr != nil:

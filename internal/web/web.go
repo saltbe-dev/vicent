@@ -18,14 +18,26 @@ func init() {
 	_ = mime.AddExtensionType(".woff2", "font/woff2")
 }
 
+// Framing says, for one request, which origin the UI's frames come from and
+// which page may frame the UI itself.
+type Framing func(r *http.Request) (frames, ancestors string)
+
 // Handler serves the UI: a file when there is one, else index.html (the
-// UI's own router takes the path).
+// UI's own router takes the path). Its frames are previews on this
+// computer, and no page may frame it.
 func Handler() http.Handler {
+	return HandlerFramed(func(*http.Request) (string, string) { return "http://127.0.0.1:*", "'none'" })
+}
+
+// HandlerFramed is Handler with the frames' origin and the page that may
+// frame the UI decided per request (inside Brine: docs/brine-embed.md).
+func HandlerFramed(framing Framing) http.Handler {
 	root, _ := fs.Sub(files, "ui")
 	fsrv := http.FileServer(http.FS(root))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src http://127.0.0.1:*; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		frames, ancestors := framing(r)
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src "+frames+"; frame-ancestors "+ancestors+"; base-uri 'none'; form-action 'self'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		p := strings.TrimPrefix(path.Clean(r.URL.Path), "/")

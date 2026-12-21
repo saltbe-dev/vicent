@@ -20,7 +20,9 @@ import (
 	"time"
 
 	"github.com/saltbe-dev/vicent/internal/agent"
+	"github.com/saltbe-dev/vicent/internal/embed"
 	"github.com/saltbe-dev/vicent/internal/events"
+	"github.com/saltbe-dev/vicent/internal/preview"
 	"github.com/saltbe-dev/vicent/internal/shot"
 	"github.com/saltbe-dev/vicent/internal/state"
 	"github.com/saltbe-dev/vicent/internal/web"
@@ -46,6 +48,15 @@ type Server struct {
 	Key []byte
 	// Port is the web port (set before serving).
 	Port int
+	// Embed is set when Vicent runs inside Brine (embedded.go): Brine's
+	// proxy is then the only way in, and it signs the person in.
+	Embed *embed.Config
+	// Shared is the embedded mode's one preview, for the project that is open.
+	Shared *preview.Preview
+	// Home is the embedded mode's folder for projects, made and allowed at start.
+	Home string
+	// Media is the embedded mode's folder for what the browser sends (videos).
+	Media string
 
 	mu   sync.Mutex
 	live map[string]*live
@@ -97,6 +108,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects/{id}/undo", s.undo)
 	mux.HandleFunc("GET /api/events", s.events)
 	mux.HandleFunc("GET /api/presets", s.presets)
+	mux.HandleFunc("GET /api/status", s.status)
 	s.imageRoutes(mux)
 	s.videoRoutes(mux)
 }
@@ -107,6 +119,10 @@ func (s *Server) Control() http.Handler {
 	mux := http.NewServeMux()
 	s.routes(mux)
 	mux.HandleFunc("GET /api/sign-in", func(w http.ResponseWriter, r *http.Request) {
+		if s.Embed != nil {
+			writeErr(w, http.StatusConflict, errors.New("this Vicent runs inside Brine: open it from Brine's Vicent tab, there is no sign-in link"))
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]string{"url": s.UIOrigin() + "/auth#t=" + s.SignInToken()})
 	})
 	return mux
@@ -116,6 +132,9 @@ func (s *Server) Control() http.Handler {
 func (s *Server) Web() http.Handler {
 	api := http.NewServeMux()
 	s.routes(api)
+	if s.Embed != nil {
+		return s.webEmbedded(api)
+	}
 	ui := web.Handler()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.hostOK(r.Host) {

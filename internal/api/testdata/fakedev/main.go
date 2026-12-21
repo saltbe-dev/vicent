@@ -11,6 +11,16 @@ import (
 )
 
 func main() {
+	// What the dev server was started with and what a request brought, for
+	// the tests to read.
+	http.HandleFunc("/__env", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		fmt.Fprintln(w, strings.Join(os.Environ(), "\n"))
+		fmt.Fprintln(w, "--- request")
+		for k, v := range r.Header {
+			fmt.Fprintln(w, k+": "+strings.Join(v, ","))
+		}
+	})
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimPrefix(r.URL.Path, "/frames/")
 		w.Header().Set("Content-Type", "text/html")
