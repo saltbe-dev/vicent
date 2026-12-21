@@ -21,7 +21,9 @@ it uses your own AI subscriptions and keys, and your files stay on your machine.
 - **Your apps, connected.** Finds Figma, Premiere, DaVinci Resolve, Photoshop, Lightroom and
   Blender on your computer and sets them up for the AI, after you approve.
 - **Works with [Brine](https://github.com/saltbe-dev/brine)**, on the same computer or on
-  another one through a small connector.
+  another one through a small connector. From a Brine session, "Open in Vicent" brings the
+  app's screens onto the canvas, on a copy; "Send to Brine" takes the changes back, for you
+  to review in the session before anything enters its code.
 
 License: [AGPL-3.0](LICENSE). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
 Vicent™ and Saltbe™ are trademarks of Lucas Ultremare: forks are welcome under their own
@@ -126,7 +128,8 @@ they were built from lands in `dist/` too, to publish with them. A tag `v*` runs
 and publishes all of it to the GitHub Release, once the owner copies
 `scripts/release-workflow.yml` to `.github/workflows/release.yml`. This is
 what Brine installs to show Vicent in its own page:
-[docs/brine-embed.md](docs/brine-embed.md).
+[docs/brine-embed.md](docs/brine-embed.md). To walk the bridge without Brine, `go run ./internal/standin`
+is a small stand-in for Brine's side (its flags are at the top of the file).
 
 ## Layout
 

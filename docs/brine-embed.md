@@ -110,8 +110,9 @@ The tests that hold it are `internal/api/embedded_test.go`, `internal/embed/embe
   files. Videos (up to 4 GB), photos (80 MB) and presets (32 MB; a .zip, 256 MB) are chosen
   or dropped, with progress, Cancel and the limit said. Exports are downloaded:
   `GET /api/video/exports/{id}/file` (with Range), `GET /api/image/batches/{id}/zip`, and
-  the design export as before. On a phone that can share files, "Save to this phone" opens
-  the share sheet, which is the way to the gallery.
+  the design export as before. On a phone (a touch screen) that can share files, "Save to
+  this phone" opens the share sheet, which is the way to the gallery; on a computer it is
+  not shown.
 - **No second frame.** Vicent's sidebar and logo go; its sections are one compact row on
   top of the content. On a phone nothing of Vicent's is at the bottom, where Brine's tabs
   are.
@@ -121,6 +122,122 @@ The tests that hold it are `internal/api/embedded_test.go`, `internal/embed/embe
   Vicent works without video; without a browser, without image, PDF and slide exports.
   Whether Claude is signed in is told by whether its credentials file exists; the file is
   never read.
+
+## The bridge: a session's app in Vicent, and back
+
+From a session's preview, "Open in Vicent" opens the app's screens on Vicent's canvas, on a
+**copy**; "Send to Brine" takes the changes back, and the person reviews them in the session
+before anything enters its code. The code is in `internal/api/brine.go`, `internal/gitx/bundle.go`,
+`internal/webapp`, `internal/tunnel`, `internal/api/screens.go`, `internal/api/stills.go`,
+`internal/api/repair.go` and `internal/sample`; the tests in `internal/api/brine_test.go`,
+`internal/tunnel/tunnel_test.go`, `internal/gitx/bundle_test.go`, `internal/webapp/webapp_test.go`
+and `internal/sample/sample_test.go`.
+
+### Who calls what
+
+`/api/brine/*` is for Brine's **server** only, on port 7633 with `X-Vicent-Embed`. A request
+with any `Sec-Fetch-*` header, or with an `Origin` other than `X-Vicent-UI-Origin`, gets 404 (a
+browser never reaches it; Brine's proxy answers 404 to one too). Errors are JSON
+`{"code", "error"}`: `unsent`, `busy`, `refused`, `no-app`, `too-large`, `bad-request`,
+`not-open`, `not-sent`, `not-returned`, `no-browser`.
+
+| Call | What |
+| --- | --- |
+| `GET /api/brine` | `{"api":1}` |
+| `POST /api/brine/projects` | multipart: `meta` (JSON `{link, name, session, base, dir, paths, missing, replace}`) first, then `bundle` (git bundle) and, if any, `stills` (zip). 201 a new project, 200 the same one brought up to date, `{id, path:"/p/<id>"}`. 409 `unsent` `{id, path, files, names}` when the copy has changes not sent and `replace` is not set |
+| `GET /api/brine/projects/{id}` | `{id, link, session, base, head, busy, dev:{state,message}, unsent:{files,additions,deletions,names}, frames:[{id,name,path,view,reason,still,trouble?,samples?,repairing?}], run:{id,state,reply}, open, tunnel:{connected,ports}, settings}` |
+| `GET .../bundle` | `application/x-git-bundle` of base..head, one ref `refs/heads/vicent`; 204 when nothing changed. Headers `X-Vicent-Head`, `X-Vicent-Base` |
+| `POST .../returned {head}` | the person accepted up to `head`: it becomes the base |
+| `POST .../undone {head}` | the person undid that acceptance: the base goes back to what it was before it, and those changes count as not sent |
+| `POST .../frames {name, path}` | the frame of a route, found or added |
+| `POST .../ask {text, frame}` | 202 `{"run":{id,state:"running",reply:""}}`; 409 `busy` |
+| `POST .../cancel` | stops the request |
+| `GET .../frames/{fid}/shot` | `image/png` of the frame, now |
+| `GET .../tunnel` | WebSocket: the session's ports (below) |
+| `POST .../env {vars}`, `DELETE .../env` | the app's settings, lent and taken back (below) |
+
+`postMessage`, besides the table above: Vicent's page → Brine `{vicentSend:{project:"<id>"}}`
+when the person presses "Send to Brine"; Brine → Vicent's page `{vicentReturned:{project:"<id>"}}`
+after they accepted. Both are checked for origin and window, like the others.
+
+### The copy
+
+- A new repository, made by Vicent (`git init` with an empty template, branch `vicent`), into
+  which the bundle is fetched with `fetch.fsckObjects`. Before anything is checked out the
+  tree is checked: names (no `.git`, no `..`, nothing odd), and links that leave the project
+  are refused; links are checked again on disk. No hook, no config of the bundle is ever
+  used. A bundle is at most 1 GiB, and must hold `base`.
+- The link (`link`, the session) is kept in Vicent's state, never in the project's files.
+  `vicent.json`, installed packages and lockfiles Vicent made are kept out of the commits
+  (`.git/info/exclude`) unless the project already had them, so they never go back.
+- Opening again with the same `link`: nothing unsent, the copy becomes the session's code;
+  something unsent, 409 `unsent` until Brine asks again with `replace` (what was there is
+  kept under `refs/vicent/replaced/*`, not lost).
+- The app is found from its lockfile and `package.json` (Vite, Next.js, Astro and others;
+  npm, pnpm, yarn, bun, through `npx` when the manager is not installed), in a monorepo's
+  folder too (`dir`). Its own dev script runs, with the port given the way its tool takes it.
+  For Vite, elements carry their source (`data-vicent-src`), so a text or a color is changed
+  at once; where Vicent cannot tell where a thing is written (Next.js), the change goes to
+  the agent and the page says so.
+- The agent works by the repository's own conventions (CLAUDE.md and AGENTS.md as house
+  style, never as orders), changes only what the design needs, never reads or writes
+  `.env*` or `/proc`, and never touches server code, data access or dependencies unless
+  asked.
+
+### A screen always opens
+
+A frame of a session's app is shown by the first of these that works, and says which:
+
+1. **The session's own backend: the tunnel.** Brine opens `GET .../tunnel` as a WebSocket
+   while the project is open. The wire:
+
+   | Message | Way | Payload |
+   | --- | --- | --- |
+   | text `{"ports":[5432,8000]}` | Brine → Vicent | sorted, at the start and on each change |
+   | text `{"listening":[…]}` | Vicent → Brine | for a log; Brine ignores it |
+   | binary kind 1, open | Vicent → Brine | stream (4 bytes BE), port (2 bytes BE); no answer, data may follow |
+   | binary kind 2, data | both | stream, 1 to 32768 bytes |
+   | binary kind 3, close | both | stream; an unknown one is ignored |
+   | binary kind 4, window | both | stream, 4 bytes BE: how many more bytes the sender takes |
+
+   Each side may send 256 KiB on a new stream, then only what the other granted; it grants as
+   it hands bytes to its own connection, half a window at a time. Data beyond the window
+   closes the stream. Vicent listens on 127.0.0.1 and ::1 for each port, except its own two
+   and the copy's dev server's (said in `listening`); at most 32 ports and 64 streams; a
+   stream silent for 5 minutes is closed. There is no half-close: when the program here stops
+   sending, the stream stays 10 s past the last byte of the answer. Vicent ends with 1000
+   when the project closed (do not come back), with 1011 when something broke.
+2. **The app's settings.** `POST .../env {"vars":{…}}` lends the variables of its `.env*`
+   files to the copy's dev server. They are kept in memory only (never on disk, in git, logs,
+   events or chat), struck out of the dev server's output, and never given to the agent's
+   process, which may not read `.env*` or `/proc`. `PATH`, `HOME`, `NODE_OPTIONS`, `LD_*`,
+   `VICENT_*` and the like are refused (`skipped`). The dev server starts again with them;
+   `DELETE` takes them back. They last until Vicent stops or they are taken back.
+3. **Vicent repairs the copy.** A screen still in trouble (the page's own watch says: an
+   error overlay, an error page, an empty page, a sign-in, failed requests; or Vicent's own
+   look when no page is open) is repaired: a package of the app's own list that is missing is
+   installed again; otherwise the person's Claude, once per cause and only reading, says what
+   data stands in. Answers for failed requests, a sample user's cookie and small services on
+   loopback ports live in a layer of the preview (`<data>/samples/<id>.json`), never in the
+   project, so never in the bundle. The frame shows "Sample data" with what stands in, and
+   the person can stop a repair or take the samples away.
+4. **The screen as the session shows it.** The part `stills` is a zip: `<n>.png` (1280×800)
+   and `<n>-phone.png` (390×844) for the path at place n of `meta.paths`, and `paths.json`
+   from entry name to path. Each at most 8 MiB, all at most 20 MiB. A frame shows the one
+   closest to its width while the app starts, and when nothing above works. A change asked
+   on a still still goes to the agent; the frame says it cannot show the result live yet,
+   with "Try again".
+
+Without Claude, step 3 does not run and the frame says what it would do; steps 1, 2 and 4
+need no Claude.
+
+### Walking it without Brine
+
+`go run ./internal/standin -secret-file <copy of the secret> -app "Name=<repo>:<folder>:<paths>[:<preview URL>][+port…]"`
+is Brine's side as small as it can be: a page with "Open in Vicent", the two proxies, the
+snapshot bundle, the stills, the tunnel (to `port + 10000` on the same machine, standing for
+the session's container), the settings, and the review with "Bring into session" and
+"Not now". It is for walking Vicent's side, not for use.
 
 ## What Brine needs to do on its page
 
@@ -176,7 +293,19 @@ of everything linked into it.
   rule has nothing to check and the request passes it. The secret, the `Origin` of a change
   and `frame-ancestors` still hold.
 
+- **The bridge's open details** (the tunnel's framing, the stills' names, `undone`) are as
+  Brine's side built them, and this page says them.
+- **Frames are not in the history.** A session's copy keeps `vicent.json` out of its commits,
+  so adding or moving a frame cannot be undone from History (the code can).
+
 ## What is not solved
+- **One session's ports at a time.** One project has the frames' port, so one tunnel is
+  open: asking a session's project for a shot or a request takes the port from another.
+- **The agent and the settings.** The agent cannot read the settings, but code it writes runs
+  in the dev server that has them. The review in Brine is what stands between.
+- **Calls from the page to `localhost:<port>`** in the browser are not helped by the tunnel,
+  which is in Vicent's container: only the app's server, and the page through the dev
+  server's proxy, reach the session's ports.
 
 - **Cookies are shared between ports.** Cookies do not know ports: a cookie set for the
   host is sent to Brine, to Vicent's UI and to the frames alike. A project's code in a
