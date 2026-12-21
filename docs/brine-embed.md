@@ -145,7 +145,7 @@ browser never reaches it; Brine's proxy answers 404 to one too). Errors are JSON
 | --- | --- |
 | `GET /api/brine` | `{"api":1}` |
 | `POST /api/brine/projects` | multipart: `meta` (JSON `{link, name, session, base, dir, paths, missing, replace}`) first, then `bundle` (git bundle) and, if any, `stills` (zip). 201 a new project, 200 the same one brought up to date, `{id, path:"/p/<id>"}`. 409 `unsent` `{id, path, files, names}` when the copy has changes not sent and `replace` is not set |
-| `GET /api/brine/projects/{id}` | `{id, link, session, base, head, busy, dev:{state,message}, unsent:{files,additions,deletions,names}, frames:[{id,name,path,view,reason,still,trouble?,samples?,repairing?,detail?,no_cli?}], run:{id,state,reply,resets_at}, open, tunnel:{connected,ports}, settings}` |
+| `GET /api/brine/projects/{id}` | `{id, link, session, base, head, busy, dev:{state,message}, unsent:{files,additions,deletions,names}, frames:[{id,name,path,width,height,view,reason,still,trouble?,samples?,repairing?,detail?,no_cli?}], run:{id,state,reply,resets_at}, open, tunnel:{connected,ports}, settings}` |
 | `GET .../bundle` | `application/x-git-bundle` of base..head, one ref `refs/heads/vicent`; 204 when nothing changed. Headers `X-Vicent-Head`, `X-Vicent-Base` |
 | `POST .../returned {head}` | the person accepted up to `head`: it becomes the base |
 | `POST .../undone {head}` | the person undid that acceptance: the base goes back to what it was before it, and those changes count as not sent |
@@ -153,7 +153,7 @@ browser never reaches it; Brine's proxy answers 404 to one too). Errors are JSON
 | `POST .../ask {text, frame}` | 202 `{"run":{id,state:"running",reply:""}}`; 409 `busy` |
 | `POST .../cancel` | stops the request |
 | `GET .../frames/{fid}/shot` | `image/png` of the frame, now |
-| `PUT .../frames/{fid}/still` | body `image/png` (at most 8 MiB): the still of a frame added later (computer's or phone's by the frame's width). 204; 415 not a PNG, 413 too large, 404 no such frame |
+| `PUT .../frames/{fid}/still` | body `image/png` (at most 8 MiB): a fresh still of the frame's screen, best taken at the frame's `width`×`height`. It replaces every older still of that path, of either size. 204; 415 not a PNG, 413 too large, 404 no such frame |
 | `DELETE .../frames/{fid}/still` | drops the frame's stills (one that became wrong). 204, also when there was none |
 | `GET .../tunnel` | WebSocket: the session's ports (below) |
 | `POST .../env {vars}`, `DELETE .../env` | the app's settings, lent and taken back (below) |

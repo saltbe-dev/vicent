@@ -658,6 +658,7 @@ func (e *embedded) sendWith(meta map[string]any, bundle string, more map[string]
 type screenState struct {
 	ID, Name, Path, View, Reason, Trouble string
 	Still                                 bool
+	Width, Height                         int
 	Samples                               []string
 	Detail                                string
 	NoCLI                                 bool `json:"no_cli"`
@@ -777,6 +778,26 @@ func TestBridgeStills(t *testing.T) {
 	if c := put("cart", with('c')); c != http.StatusNoContent {
 		t.Fatalf("the still again: %d", c)
 	}
+	// A phone-size frame of /login, which has an old phone picture: a fresh
+	// picture from Brine (taken at the computer's size) replaces it there too.
+	if c := e.json("POST", "/api/projects/"+o.ID+"/frames", map[string]any{"id": "login-phone", "name": "Login phone", "preset": "phone", "path": "/login"}, nil); c != 200 && c != 201 {
+		t.Fatalf("phone frame: %d", c)
+	}
+	if sc := e.screens(o.ID); sc["login-phone"].Width != 390 || sc["login-phone"].Height != 844 || sc["login"].Width == 0 {
+		t.Errorf("the frames' sizes: %+v %+v", sc["login-phone"], sc["login"])
+	}
+	if _, body := e.req("GET", e.ui, "/api/projects/"+o.ID+"/frames/login-phone/still", nil, nil); body != string(png)+"p" {
+		t.Fatalf("the phone frame before: %q", body)
+	}
+	if c := put("login", with('N')); c != http.StatusNoContent {
+		t.Fatalf("a fresh still of /login: %d", c)
+	}
+	if _, body := e.req("GET", e.ui, "/api/projects/"+o.ID+"/frames/login-phone/still", nil, nil); body != string(png)+"N" {
+		t.Errorf("the phone frame still shows an old picture: %q", body)
+	}
+	if n, _ := filepath.Glob(filepath.Join(e.data, "stills", o.ID, "*.png")); len(n) != 4 {
+		t.Errorf("pictures after the fresh one: %v", n)
+	}
 	// The session's code again, with a picture of "/" only: the pictures of
 	// the frames that stay are kept until new ones come (/none's frame stays
 	// too, though the session no longer names it).
@@ -784,13 +805,13 @@ func TestBridgeStills(t *testing.T) {
 	if code, o2 := e.sendWith(meta, bundle, map[string]string{"stills": stillsZip(t, map[string][]byte{"0.png": with('h')})}); code != http.StatusOK {
 		t.Fatalf("again: %d %+v", code, o2)
 	}
-	if _, body := e.req("GET", e.ui, "/api/projects/"+o.ID+"/frames/login/still", nil, nil); body != string(png)+"2" {
+	if _, body := e.req("GET", e.ui, "/api/projects/"+o.ID+"/frames/login/still", nil, nil); body != string(png)+"N" {
 		t.Errorf("the picture of a screen that stays was lost: %q", body)
 	}
 	if _, body := e.req("GET", e.ui, "/api/projects/"+o.ID+"/frames/home/still", nil, nil); body != string(png)+"h" {
 		t.Errorf("the new picture of /: %q", body)
 	}
-	if n, _ := filepath.Glob(filepath.Join(e.data, "stills", o.ID, "*.png")); len(n) != 5 {
+	if n, _ := filepath.Glob(filepath.Join(e.data, "stills", o.ID, "*.png")); len(n) != 4 {
 		t.Errorf("pictures kept after the session's code came again: %v", n)
 	}
 	// Nothing of this is in the project: it has no changes to send.

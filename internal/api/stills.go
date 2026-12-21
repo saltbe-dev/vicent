@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/saltbe-dev/vicent/internal/project"
 )
@@ -55,19 +56,21 @@ func (s *Server) stillFile(id, route string, phone bool) string {
 	return filepath.Join(s.stillsDir(id), name+".png")
 }
 
-// stillFor is the picture of a route closest to a frame of that width, or "".
+// stillFor is the picture of a route for a frame of that width, or "": the
+// newest one, and of two that came together, the one closest to the width.
 func (s *Server) stillFor(id, route string, width int) string {
 	if s.Home == "" {
 		return ""
 	}
 	phone := width > 0 && width < phoneBelow
+	best, at := "", time.Time{}
 	for _, ph := range []bool{phone, !phone} {
 		f := s.stillFile(id, route, ph)
-		if st, err := os.Stat(f); err == nil && st.Mode().IsRegular() {
-			return f
+		if st, err := os.Stat(f); err == nil && st.Mode().IsRegular() && (best == "" || st.ModTime().After(at.Add(2*time.Second))) {
+			best, at = f, st.ModTime()
 		}
 	}
-	return ""
+	return best
 }
 
 func (s *Server) hasStill(id, route string) bool { return s.stillFor(id, route, 0) != "" }
@@ -192,6 +195,11 @@ func (s *Server) bridgeStill(w http.ResponseWriter, r *http.Request) {
 	}
 	phone := f.Width > 0 && f.Width < phoneBelow
 	if err := os.WriteFile(s.stillFile(p.ID, f.Path, phone), b, 0o600); err != nil {
+		s.fail(w, err)
+		return
+	}
+	// It replaces every older picture of the screen: the other size's too.
+	if err := os.Remove(s.stillFile(p.ID, f.Path, !phone)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		s.fail(w, err)
 		return
 	}

@@ -76,6 +76,9 @@ type screen struct {
 	Path   string `json:"path"`
 	View   string `json:"view"`
 	Reason string `json:"reason"`
+	// Width and Height are the frame's size, for a picture taken at it.
+	Width  int `json:"width"`
+	Height int `json:"height"`
 	// Still: there is a picture of this screen from the session.
 	Still bool `json:"still"`
 	// Trouble is the kind of trouble, when there is one.
@@ -195,7 +198,7 @@ func failedWords(list []failedRequest) string {
 
 // screenOf decides how one frame is shown.
 func (s *Server) screenOf(p state.Project, l *live, f project.Frame) screen {
-	sc := screen{ID: f.ID, Name: f.Name, Path: f.Path, View: ViewLive, Still: s.hasStill(p.ID, f.Path)}
+	sc := screen{ID: f.ID, Name: f.Name, Path: f.Path, View: ViewLive, Width: f.Width, Height: f.Height, Still: s.hasStill(p.ID, f.Path)}
 	still := func(reason string) {
 		sc.Reason = reason
 		if sc.Still {
