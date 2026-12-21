@@ -1352,3 +1352,33 @@ esac
 		t.Fatalf("after the install: %+v", st)
 	}
 }
+
+// The look after the wait for the tunnel forgets what was seen of sign-in;
+// with no page open to look again, the daemon does, so a screen that asks
+// to sign in is never left as fine.
+func TestRecheckWithNoPage(t *testing.T) {
+	needNPM(t)
+	e := startEmbeddedWith(t, "VICENT_TUNNEL_WAIT=3s", "CLAUDE_CONFIG_DIR="+t.TempDir(), "HOME="+t.TempDir(), "VICENT_CLAUDE_BIN="+filepath.Join(t.TempDir(), "no-claude"))
+	s := newSession(t, map[string]string{"package.json": `{"name":"app","private":true,"scripts":{"dev":"FAKE_SIGNIN=1 exec \"$FAKEDEV\""}}` + "\n"})
+	base, bundle := s.snapshot()
+	code, o := e.sendWith(map[string]any{"link": "recheck:/", "name": "Recheck", "base": base, "paths": []string{"/", "/account"}}, bundle, nil)
+	if code != http.StatusCreated {
+		t.Fatalf("open: %d %+v", code, o)
+	}
+	opened := time.Now()
+	e.waitRunning(o.ID)
+	for i := 0; e.screens(o.ID)["account"].Trouble != "sign-in"; i++ {
+		if i > 200 {
+			t.Fatalf("the daemon's look did not see the sign-in: %+v", e.screens(o.ID)["account"])
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if time.Since(opened) > 3*time.Second {
+		t.Skip("the app took too long to start to see the look before the recheck")
+	}
+	// The recheck comes at 4 s; the daemon's look after it takes a moment.
+	time.Sleep(time.Until(opened.Add(6 * time.Second)))
+	if sc := e.screens(o.ID)["account"]; sc.Trouble != "sign-in" {
+		t.Errorf("after the recheck with no page open: %+v", sc)
+	}
+}

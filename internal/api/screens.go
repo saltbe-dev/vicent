@@ -370,7 +370,7 @@ func (s *Server) awaitingTunnel(p state.Project, l *live) bool {
 	return l.tunnel == nil && time.Since(l.opened) < tunnelWait
 }
 
-// recheck forgets what the pages said of their requests (the session's
+// recheck forgets what was seen of requests and sign-in of their requests (the session's
 // server may answer now, or the wait for it is over) and asks the page
 // to load the frames in trouble again.
 func (s *Server) recheck(p state.Project, l *live) {
@@ -386,6 +386,13 @@ func (s *Server) recheck(p state.Project, l *live) {
 	sort.Strings(ids)
 	s.publishScreens(p)
 	s.Hub.Publish(events.Event{Type: "recheck", Project: p.ID, Data: ids})
+	// With no page open nothing would look again, and what was forgotten
+	// would read as fine for good: the daemon looks itself.
+	if len(ids) > 0 {
+		if st := l.dev.Status(); st.State == devserver.StateRunning {
+			s.probe(p, l, st.Port)
+		}
+	}
 }
 
 // forgetHealth drops what was known: the app starts again, or its code changed.
