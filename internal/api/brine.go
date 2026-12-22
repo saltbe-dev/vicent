@@ -360,7 +360,7 @@ func bridgeFail(w http.ResponseWriter, err error) {
 	case errors.As(err, &bad):
 		coded(w, http.StatusUnprocessableEntity, "refused", upper(err.Error())+".")
 	case errors.Is(err, webapp.ErrNoApp):
-		coded(w, http.StatusUnprocessableEntity, "no-app", "There is no package.json in this folder of the session: Vicent opens web apps (Vite, Next.js, Astro…).")
+		coded(w, http.StatusUnprocessableEntity, "no-app", "Vicent found no page to open in this session. It opens a site that has an index.html, or a web app that has a package.json (Vite, Next.js, Astro…). Ask the session's agent to add one, then open it in Vicent again.")
 	case errors.Is(err, errBusy):
 		coded(w, http.StatusConflict, "busy", "The agent is working on this project in Vicent. Wait for it to finish, or stop it there.")
 	default:
@@ -383,13 +383,28 @@ func take(ctx context.Context, root, bundle, base string) error {
 	return gitx.CheckTree(ctx, root, base)
 }
 
-// appDir is the app's folder in root, when the commit has an app there.
+// appDir is the app's folder in root, when the commit has an app there: a
+// package.json, or the index.html of a static site.
 func appDir(ctx context.Context, root string, m bridgeMeta) (string, error) {
-	if !gitx.Has(ctx, root, m.Base, path.Join(m.Dir, "package.json")) {
-		return "", webapp.ErrNoApp
+	dir := filepath.Join(root, filepath.FromSlash(m.Dir))
+	if gitx.Has(ctx, root, m.Base, path.Join(m.Dir, "package.json")) {
+		return dir, nil
 	}
-	return filepath.Join(root, filepath.FromSlash(m.Dir)), nil
+	for _, d := range webapp.StaticDirs {
+		if gitx.Has(ctx, root, m.Base, path.Join(m.Dir, d, "index.html")) {
+			return dir, nil
+		}
+	}
+	return "", webapp.ErrNoApp
 }
+
+// caches are what dev servers and builds write in an app: never part of
+// what goes back. Folders of builds are left alone when the session keeps
+// them in git.
+var (
+	caches = []string{"node_modules/.vite/", "node_modules/.cache/", ".vite/", ".next/", ".nuxt/", ".astro/", ".svelte-kit/", ".turbo/", ".parcel-cache/", ".angular/", ".output/"}
+	builds = []string{"dist", "build", "out"}
+)
 
 // ownFiles are what Vicent writes in a session's app for itself: never
 // part of what goes back. The packages it installs are among them, when
@@ -401,6 +416,12 @@ func ownFiles(ctx context.Context, root string, m bridgeMeta, hadConfig bool) []
 	}
 	if !gitx.Has(ctx, root, m.Base, "node_modules") && !gitx.Has(ctx, root, m.Base, path.Join(m.Dir, "node_modules")) {
 		own = append(own, "node_modules/")
+	}
+	own = append(own, caches...)
+	for _, b := range builds {
+		if !gitx.Has(ctx, root, m.Base, path.Join(m.Dir, b)) {
+			own = append(own, "/"+path.Join(m.Dir, b)+"/")
+		}
 	}
 	return own
 }
@@ -1194,7 +1215,7 @@ func guestOf(p state.Project) *agent.Guest {
 	}
 	g := &agent.Guest{Session: p.Brine.Session, App: p.Brine.App}
 	if app, err := webapp.Detect(p.Repo(), p.Dir); err == nil {
-		g.Kind = app.Label
+		g.Kind, g.Static = app.Label, app.Kind == webapp.Static
 	}
 	return g
 }

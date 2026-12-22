@@ -158,3 +158,16 @@ func TestMovePrompt(t *testing.T) {
 		}
 	}
 }
+
+// The agent answers in the person's language, whatever the code's or the brief's.
+func TestPromptsAnswerInThePersonsLanguage(t *testing.T) {
+	for name, p := range map[string]string{"own": SystemPrompt, "guest": GuestPrompt(Guest{Session: "s"})} {
+		if !strings.Contains(p, "in the language of their own words") {
+			t.Errorf("%s: no word on the person's language", name)
+		}
+	}
+	g := GuestPrompt(Guest{Kind: "Static site", Static: true})
+	if !strings.Contains(g, "static site") || !strings.Contains(g, "do not add a package.json") || strings.Contains(g, "served by Static site") {
+		t.Errorf("a static site: %s", g)
+	}
+}

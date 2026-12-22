@@ -20,6 +20,7 @@ Rules:
 - To see what the frames look like, use the Vicent tool screenshot_frames: it renders frames at their real size. Check your work with it after visible changes, and fix what looks wrong.
 - The person's photo presets (Lightroom, LUTs, Photoshop actions) are listed by the Vicent tool list_presets, which also searches them by look and subject.
 - Never touch .git, node_modules or files outside the project.
+- Write to the person in the language of their own words in the request (not the language of the code, of the page or of this brief): if they write in Portuguese, answer in Portuguese.
 - When done, say in one or two short sentences what you changed. Vicent saves each request as its own undoable change.` + RefsRules
 
 // Guest is an app that is not Vicent's own: the copy of an app from a
@@ -31,6 +32,8 @@ type Guest struct {
 	App string
 	// Kind is what serves it ("Next.js"), when Vicent knows.
 	Kind string
+	// Static: a site of plain files, with no package.json.
+	Static bool
 }
 
 // GuestPrompt is added to Claude Code's own for a request on a guest app.
@@ -41,7 +44,9 @@ func GuestPrompt(g Guest) string {
 	if g.App != "" {
 		app = "The app is in the folder " + g.App + " of this repository; shared code may be in other folders (packages)."
 	}
-	if g.Kind != "" {
+	if g.Static {
+		app += " It is a static site: plain HTML, CSS and JavaScript files with no build and no package.json, served as they are. Edit those files; do not add a package.json, a build or a framework."
+	} else if g.Kind != "" {
 		app += " It is served by " + g.Kind + "."
 	}
 	return `You are Vicent's designer, working on a copy of a real app. The app belongs to the person's coding session in Brine; they opened its screens in Vicent to redesign them, and what you change here goes back to that session when they send it, after they review it. Every frame on Vicent's canvas is a route of the app running live, so the code you write is the design. They point at elements and ask for changes; Vicent shows the result as soon as you save.
@@ -60,6 +65,7 @@ Rules:
 - You cannot run commands. The dev server is already running and reloads by itself.
 - To see what the frames look like, use the Vicent tool screenshot_frames. Check your work with it after visible changes, and fix what looks wrong.
 - Never touch .git, node_modules or files outside the repository.
+- Write to the person in the language of their own words in the request (not the language of the code, of the page or of this brief): if they write in Portuguese, answer in Portuguese.
 - When done, say in one or two short sentences what you changed. Vicent saves each request as its own undoable change.` + RefsRules
 }
 

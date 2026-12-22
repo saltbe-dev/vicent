@@ -518,8 +518,45 @@ func TestBridgeMonorepo(t *testing.T) {
 	if code != http.StatusUnprocessableEntity || bad.Code != "no-app" {
 		t.Errorf("a folder without package.json: %d %+v", code, bad)
 	}
+	if !strings.Contains(bad.Error, "index.html") || strings.Contains(bad.Error, "There is no package.json") {
+		t.Errorf("the refusal does not say what would open: %q", bad.Error)
+	}
 	if _, err := os.Stat(filepath.Join(e.data, "projects", "api")); err == nil {
 		t.Error("a refused copy left its folder")
+	}
+}
+
+// A site of plain files (index.html, no package.json) opens; what a dev
+// server or a build writes in it never goes back.
+func TestBridgeStaticSite(t *testing.T) {
+	e := startEmbedded(t)
+	s := newSession(t, map[string]string{
+		"index.html":      "<!doctype html><h1>Hi</h1>\n",
+		"assets/site.css": "h1 { color: red; }\n",
+		"assets/logo.svg": "<svg/>\n",
+	})
+	base, bundle := s.snapshot()
+	code, o := e.send(map[string]any{"link": "sess-s:/", "name": "Site", "session": "Static", "base": base, "dir": "", "paths": []string{"/"}}, bundle)
+	if code != http.StatusCreated {
+		t.Fatalf("open: %d %+v", code, o)
+	}
+	root := filepath.Join(e.data, "projects", "site")
+	cfg, err := os.ReadFile(filepath.Join(root, "vicent.json"))
+	if err != nil || !strings.Contains(string(cfg), "vite@") {
+		t.Errorf("vicent.json: %s %v", cfg, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "package.json")); err == nil {
+		t.Error("a package.json was written in the site")
+	}
+	for _, f := range []string{"node_modules/.vite/deps/_metadata.json", ".vite/x", ".next/cache/x", "dist/index.html", "public/.astro/x"} {
+		p := filepath.Join(root, filepath.FromSlash(f))
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if st := e.state(o.ID); st.Unsent.Files != 0 {
+		t.Errorf("caches would go back: %+v", st.Unsent)
 	}
 }
 

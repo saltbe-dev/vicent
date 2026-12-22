@@ -139,7 +139,9 @@ and `internal/sample/sample_test.go`.
 with any `Sec-Fetch-*` header, or with an `Origin` other than `X-Vicent-UI-Origin`, gets 404 (a
 browser never reaches it; Brine's proxy answers 404 to one too). Errors are JSON
 `{"code", "error"}`: `unsent`, `busy`, `refused`, `no-app`, `too-large`, `bad-request`,
-`not-open`, `not-sent`, `not-returned`, `no-browser`.
+`not-open`, `not-sent`, `not-returned`, `no-browser`. `error` is a sentence for the person, to
+show as it is: `no-app` (the folder has neither an `index.html` nor a `package.json`) says what
+would open and what to ask the session for.
 
 | Call | What |
 | --- | --- |
@@ -290,13 +292,20 @@ files), a paste, or a drop. Inside Brine they go through the embedded page, as p
   used. A bundle is at most 1 GiB, and must hold `base`.
 - The link (`link`, the session) is kept in Vicent's state, never in the project's files.
   `vicent.json`, installed packages and lockfiles Vicent made are kept out of the commits
-  (`.git/info/exclude`) unless the project already had them, so they never go back.
+  (`.git/info/exclude`) unless the project already had them, so they never go back. So are
+  the caches of dev servers and builds, always (`node_modules/.vite/`, `.vite/`, `.next/`,
+  `.nuxt/`, `.astro/`, `.svelte-kit/`, `.turbo/`, `.parcel-cache/`, `.angular/`, `.output/`),
+  and `dist/`, `build/` and `out/` of the app's folder unless the session keeps them in git.
 - Opening again with the same `link`: nothing unsent, the copy becomes the session's code;
   something unsent, 409 `unsent` until Brine asks again with `replace` (what was there is
   kept under `refs/vicent/replaced/*`, not lost).
 - The app is found from its lockfile and `package.json` (Vite, Next.js, Astro and others;
   npm, pnpm, yarn, bun, through `npx` when the manager is not installed), in a monorepo's
-  folder too (`dir`). Its own dev script runs, with the port given the way its tool takes it.
+  folder too (`dir`). A static site (an `index.html` in `dir`, or in its `public/`, `site/`,
+  `docs/`, `www/` or `src/`, and no `package.json`) opens too: Vite serves the files as they
+  are, run through `npx` (`vite@6`); nothing is installed and no `package.json` is written,
+  so nothing of the kind shows in what goes back. The agent edits its HTML, CSS and
+  JavaScript, and Select works on it as on any page. An app's own dev script runs, with the port given the way its tool takes it.
   For Vite, elements carry their source (`data-vicent-src`), so a text or a color is changed
   at once; where Vicent cannot tell where a thing is written (Next.js), the change goes to
   the agent and the page says so.

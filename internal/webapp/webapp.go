@@ -25,7 +25,10 @@ const (
 	Nuxt    = "nuxt"
 	CRA     = "react-scripts"
 	Angular = "angular"
-	Other   = ""
+	// Static is a site of plain files (an index.html, no package.json),
+	// served by Vite run through npx: nothing is installed or written in it.
+	Static = "static"
+	Other  = ""
 )
 
 // App is how one app is installed and started.
@@ -54,8 +57,40 @@ type App struct {
 	Lockfiles []string
 }
 
-// ErrNoApp is a folder without a package.json.
-var ErrNoApp = errors.New("this folder has no package.json: Vicent opens web apps (Vite, Next.js, Astro…)")
+// ErrNoApp is a folder with neither a package.json nor an index.html.
+var ErrNoApp = errors.New("this folder has no web page to open: Vicent opens a site with an index.html, or a web app with a package.json (Vite, Next.js, Astro…)")
+
+// StaticVite is the Vite that serves a static site.
+const StaticVite = "vite@6"
+
+// StaticDirs are the folders, in the order they are looked in, where a
+// static site's index.html may be: the app's own folder first.
+var StaticDirs = []string{"", "public", "site", "docs", "www", "src"}
+
+// StaticRoot is the folder of dir (relative, "" for dir itself) that holds
+// a static site's index.html, when dir has no package.json and one does.
+func StaticRoot(dir string) (string, bool) {
+	if _, err := os.Stat(filepath.Join(dir, "package.json")); err == nil {
+		return "", false
+	}
+	for _, d := range StaticDirs {
+		if fi, err := os.Stat(filepath.Join(dir, d, "index.html")); err == nil && fi.Mode().IsRegular() {
+			return d, true
+		}
+	}
+	return "", false
+}
+
+// static is the App of a static site whose index.html is in sub of dir.
+func static(dir, sub string) App {
+	dev := []string{"npx", "--yes", StaticVite}
+	if sub != "" {
+		dev = append(dev, sub)
+	}
+	// Vite's cache (node_modules/.vite) is kept out of git by the caller.
+	dev = append(dev, "--port", Port, "--strictPort", "--host", "127.0.0.1")
+	return App{Kind: Static, Label: labels[Static], Manager: "npm", InstallDir: dir, Dev: dev, Env: []string{"BROWSER=none"}}
+}
 
 // ErrNoScript is an app whose package.json has nothing to start.
 var ErrNoScript = errors.New("this app's package.json has no “dev” or “start” script, so Vicent does not know how to start it")
@@ -96,6 +131,9 @@ var managerRe = regexp.MustCompile(`^(npm|pnpm|yarn|bun)@(\d+\.\d+\.\d+(?:-[0-9A
 func Detect(root, dir string) (App, error) {
 	m, err := readManifest(dir)
 	if errors.Is(err, os.ErrNotExist) {
+		if sub, ok := StaticRoot(dir); ok {
+			return static(dir, sub), nil
+		}
 		return App{}, ErrNoApp
 	}
 	if err != nil {
@@ -211,7 +249,7 @@ func Detect(root, dir string) (App, error) {
 	return a, nil
 }
 
-var labels = map[string]string{Vite: "Vite", Next: "Next.js", Astro: "Astro", Nuxt: "Nuxt", CRA: "Create React App", Angular: "Angular"}
+var labels = map[string]string{Vite: "Vite", Next: "Next.js", Astro: "Astro", Nuxt: "Nuxt", CRA: "Create React App", Angular: "Angular", Static: "Static site"}
 
 var envRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=\S*$`)
 

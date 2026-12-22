@@ -111,3 +111,37 @@ func TestDetect(t *testing.T) {
 		t.Errorf("nothing to start: %v", err)
 	}
 }
+
+func TestDetectStatic(t *testing.T) {
+	for name, c := range map[string]struct {
+		files map[string]string
+		dev   string
+	}{
+		"at the top":   {map[string]string{"index.html": "<h1>Hi</h1>", "assets/site.css": "h1{}"}, "npx --yes " + StaticVite + " --port {port} --strictPort --host 127.0.0.1"},
+		"in public":    {map[string]string{"public/index.html": "<h1>Hi</h1>", "README.md": "x"}, "npx --yes " + StaticVite + " public --port {port} --strictPort --host 127.0.0.1"},
+		"in docs only": {map[string]string{"docs/index.html": "<h1>Hi</h1>"}, "npx --yes " + StaticVite + " docs --port {port} --strictPort --host 127.0.0.1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			for f, text := range c.files {
+				p := filepath.Join(dir, filepath.FromSlash(f))
+				_ = os.MkdirAll(filepath.Dir(p), 0o755)
+				if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a, err := Detect(dir, dir)
+			if err != nil || a.Kind != Static || a.Label != "Static site" || len(a.Install) != 0 {
+				t.Fatalf("%+v %v", a, err)
+			}
+			if got := strings.Join(a.Dev, " "); got != c.dev {
+				t.Errorf("dev: %s", got)
+			}
+		})
+	}
+	// Nothing to open: the error says what would open.
+	_, err := Detect(t.TempDir(), t.TempDir())
+	if !errors.Is(err, ErrNoApp) || !strings.Contains(err.Error(), "index.html") {
+		t.Errorf("an empty folder: %v", err)
+	}
+}
