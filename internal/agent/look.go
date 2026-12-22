@@ -51,8 +51,8 @@ func (r *Runner) Look(ctx context.Context, ch Choice, dir, prompt string) (strin
 		return "", err
 	}
 	args := LookArgs(cfg)
-	if ch.Model != "" {
-		args = append(args, "--model", ch.Model)
+	if m := modelFlag(ch.Model); m != "" {
+		args = append(args, "--model", m)
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir

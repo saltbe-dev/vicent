@@ -62,8 +62,8 @@ func (r *Runner) geminiDir(req Request) (string, error) {
 // stdin).
 func GeminiArgs(req Request) []string {
 	args := []string{"-p", "", "-o", "stream-json", "--allowed-mcp-server-names", "vicent"}
-	if req.Model != "" {
-		args = append(args, "-m", req.Model)
+	if m := modelFlag(req.Model); m != "" {
+		args = append(args, "-m", m)
 	}
 	if req.Session != "" {
 		args = append(args, "--resume", req.Session)

@@ -349,3 +349,12 @@ func Stamp(raw json.RawMessage) *time.Time {
 	}
 	return nil
 }
+
+// modelFlag is the model given to a CLI's --model: none for "default",
+// Brine's id for the CLI's own choice, which no CLI takes as a name.
+func modelFlag(m string) string {
+	if m == "default" {
+		return ""
+	}
+	return m
+}

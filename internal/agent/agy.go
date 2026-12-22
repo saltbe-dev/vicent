@@ -44,8 +44,8 @@ func AgyArgs(req Request, log string) []string {
 	args := []string{"--input-format", "stream-json", "--output-format", "stream-json",
 		"--settings", `{"permissions":{"allow":["mcp(vicent/*)"]}}`,
 		"--log-file", log, "--disable-slash-commands"}
-	if req.Model != "" {
-		args = append(args, "--model", req.Model)
+	if m := modelFlag(req.Model); m != "" {
+		args = append(args, "--model", m)
 	}
 	if req.Session != "" {
 		args = append(args, "--conversation", req.Session)

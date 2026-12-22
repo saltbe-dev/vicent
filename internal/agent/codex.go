@@ -49,8 +49,8 @@ func (r *Runner) CodexArgs(req Request) []string {
 			"-c", "mcp_servers.vicent.tool_timeout_sec=300")
 	}
 	args = append(args, r.Extra[Codex]...)
-	if req.Model != "" {
-		args = append(args, "-m", req.Model)
+	if m := modelFlag(req.Model); m != "" {
+		args = append(args, "-m", m)
 	}
 	if req.Repair || req.Look {
 		args = append(args, "-c", `model_reasoning_effort="low"`)

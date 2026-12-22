@@ -286,8 +286,8 @@ func (r *Runner) runClaude(ctx context.Context, req Request, emit func(Message))
 		return res, errors.New(r.missingHelp())
 	}
 	args := r.Args(req, cfg)
-	if req.Model != "" {
-		args = append(args, "--model", req.Model)
+	if m := modelFlag(req.Model); m != "" {
+		args = append(args, "--model", m)
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = req.Dir
