@@ -210,7 +210,7 @@ func (s *Server) refAdded(p state.Project, ref refs.Ref) {
 	}
 	s.sheetWait.Delete(p.ID)
 	prompt := fmt.Sprintf("The reference %q (%s) was just added. Read it with Vicent's reference tools: what the brand or product is, for whom, its voice, colors, fonts and logo files, each with the file you found it in. Save that with save_brand_sheet. Then, if an earlier request of this conversation needed it, go on with that request using the reference.", ref.Name, ref.ID)
-	_, _ = s.begin(p, prompt, "Read "+ref.Name, "Look in "+ref.Name, false)
+	_, _ = s.begin(p, s.inLanguage(p, prompt, "", nil), "Read "+ref.Name, "Look in "+ref.Name, false)
 }
 
 // aiReady is whether the CLI of the project's choice is signed in.

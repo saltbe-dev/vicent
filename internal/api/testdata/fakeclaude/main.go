@@ -124,6 +124,9 @@ func main() {
 	if strings.Contains(prompt, "DUMPARGS") {
 		_ = os.WriteFile(wd+"/agent-args.txt", []byte(strings.Join(os.Args, "\n")), 0o644)
 	}
+	if strings.Contains(prompt, "DUMPPROMPT") {
+		_ = os.WriteFile(wd+"/agent-prompt.txt", []byte(prompt), 0o644)
+	}
 	if strings.Contains(prompt, "DUMPENV") {
 		// What the agent's process was started with, for the tests to read.
 		_ = os.WriteFile(wd+"/agent-env.txt", []byte(strings.Join(os.Environ(), "\n")), 0o644)

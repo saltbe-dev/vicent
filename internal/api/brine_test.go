@@ -560,6 +560,32 @@ func TestBridgeStaticSite(t *testing.T) {
 	}
 }
 
+// The agent is told, first thing, to answer in the language of the
+// person's request; a request too short to tell keeps the last one's.
+func TestAskInThePersonsLanguage(t *testing.T) {
+	e := startEmbedded(t)
+	s := newSession(t, map[string]string{"index.html": "<a>Como funciona</a>\n"})
+	base, bundle := s.snapshot()
+	code, o := e.send(map[string]any{"link": "sess-l:/", "name": "Lang", "base": base, "dir": "", "paths": []string{"/"}}, bundle)
+	if code != http.StatusCreated {
+		t.Fatalf("open: %d %+v", code, o)
+	}
+	file := filepath.Join(e.data, "projects", "lang", "agent-prompt.txt")
+	for _, c := range []struct{ ask, want string }{
+		{`DUMPPROMPT No botão "Como funciona" do topo, troca o texto para "Agende agora".`, "Answer the person in Brazilian Portuguese"},
+		{"DUMPPROMPT ok", "Answer the person in Brazilian Portuguese"},
+		{`DUMPPROMPT Change the button "Como funciona" to "Agende agora", please.`, "Answer the person in English"},
+	} {
+		if st := e.askAndWait(o.ID, c.ask); st.Run.State != "done" {
+			t.Fatalf("%q: %+v", c.ask, st.Run)
+		}
+		b, _ := os.ReadFile(file)
+		if i := strings.Index(string(b), c.want); i < 0 || i > strings.Index(string(b), "DUMPPROMPT") {
+			t.Errorf("%q: the agent was told %q", c.ask, b)
+		}
+	}
+}
+
 func TestBridgeRefuses(t *testing.T) {
 	e := startEmbedded(t)
 	left := func(what string) {

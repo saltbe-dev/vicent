@@ -71,6 +71,7 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	prompt = s.inLanguage(p, prompt, in.Text, r)
 	files, prep, err := s.attached(p.ID, in.Files, p.Dir, &p, s.choiceOf(p.ID).CLI, false)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -197,7 +198,7 @@ func (s *Server) importFigma(w http.ResponseWriter, r *http.Request) {
 	}
 	id := freeID(cfg, name)
 	title := "Import “" + name + "” from Figma"
-	s.start(w, p, agent.FigmaPrompt(link, id, name), title, title+"\n"+link.URL, true)
+	s.start(w, p, s.inLanguage(p, agent.FigmaPrompt(link, id, name), "", r), title, title+"\n"+link.URL, true)
 }
 
 var notID = regexp.MustCompile(`[^a-z0-9]+`)
@@ -223,6 +224,28 @@ func displayText(in askInput, title string) string {
 		return strings.TrimSpace(in.Text)
 	}
 	return title
+}
+
+// inLanguage puts first in a prompt the line that asks the agent to answer
+// in the person's language: the one words (their own) are in, else the
+// one of their last request, else their browser's (Accept-Language).
+// Without it the agent answers in the language of the code or its brief.
+func (s *Server) inLanguage(p state.Project, prompt, words string, r *http.Request) string {
+	lang, sure := agent.Language(words)
+	if sure {
+		s.langs.Store(p.ID, lang)
+	} else if last, ok := s.langs.Load(p.ID); ok {
+		lang = last.(string)
+	} else if r != nil {
+		if al := agent.AcceptLanguage(r.Header.Get("Accept-Language")); al != "" {
+			lang = al
+		}
+	}
+	line := agent.LanguageLine(lang)
+	if line == "" {
+		return prompt
+	}
+	return line + "\n\n" + prompt
 }
 
 // buildRequest turns the input into the agent's prompt and the change's

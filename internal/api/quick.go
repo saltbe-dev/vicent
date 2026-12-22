@@ -165,7 +165,7 @@ func (s *Server) quickEdit(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, quick.ErrNotDirect):
 		// Not written plainly in one place: the agent finds where.
 		prompt := agent.PickPrompt(pk, agent.FrameInfo{ID: f.ID, Name: f.Name, Width: f.Width, Height: f.Height}, request)
-		s.start(w, p, prompt, title, title, false, map[string]any{"how": "agent"})
+		s.start(w, p, s.inLanguage(p, prompt, "", r), title, title, false, map[string]any{"how": "agent"})
 	default:
 		s.fail(w, err)
 	}

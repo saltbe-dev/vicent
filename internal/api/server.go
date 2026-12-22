@@ -34,6 +34,9 @@ const CookieName = "vicent_ui"
 
 // Server is the API.
 type Server struct {
+	// langs is the language of each project's last request that Vicent
+	// was sure of (project ID → "pt").
+	langs  sync.Map
 	Store  *state.Store
 	Hub    *events.Hub
 	Runner *agent.Runner

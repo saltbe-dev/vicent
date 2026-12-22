@@ -969,6 +969,7 @@ func (s *Server) bridgeAsk(w http.ResponseWriter, r *http.Request) {
 		f := cfg.Frames[i]
 		prompt = "About the frame " + strconv.Quote(f.Name) + " (" + f.ID + ", page " + f.Path + "):\n\n" + text
 	}
+	prompt = s.inLanguage(p, prompt, text, r)
 	rn, err := s.begin(p, prompt, text, text, false)
 	switch {
 	case errors.Is(err, errBusy), errors.As(err, new(ErrOtherBusy)):
