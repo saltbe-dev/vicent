@@ -303,7 +303,8 @@ files), a paste, or a drop. Inside Brine they go through the embedded page, as p
   npm, pnpm, yarn, bun, through `npx` when the manager is not installed), in a monorepo's
   folder too (`dir`). A static site (an `index.html` in `dir`, or in its `public/`, `site/`,
   `docs/`, `www/` or `src/`, and no `package.json`) opens too: Vite serves the files as they
-  are, run through `npx` (`vite@6`); nothing is installed and no `package.json` is written,
+  are: the newest one installed in Vicent's own projects, or, only when none has one,
+  `vite@8` through `npx` (which needs the npm registry the first time); nothing is installed and no `package.json` is written,
   so nothing of the kind shows in what goes back. The agent edits its HTML, CSS and
   JavaScript, and Select works on it as on any page. An app's own dev script runs, with the port given the way its tool takes it.
   For Vite, elements carry their source (`data-vicent-src`), so a text or a color is changed

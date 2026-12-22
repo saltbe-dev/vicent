@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -55,13 +56,16 @@ type App struct {
 	Wrapped bool
 	// Lockfiles are the names an install may write.
 	Lockfiles []string
+	// Site is, for a static site, the folder of dir its index.html is in.
+	Site string
 }
 
 // ErrNoApp is a folder with neither a package.json nor an index.html.
 var ErrNoApp = errors.New("this folder has no web page to open: Vicent opens a site with an index.html, or a web app with a package.json (Vite, Next.js, Astro…)")
 
-// StaticVite is the Vite that serves a static site.
-const StaticVite = "vite@6"
+// StaticVite is the Vite that serves a static site when Vicent has none
+// of its own at hand: the major version of its projects' template.
+const StaticVite = "vite@8"
 
 // StaticDirs are the folders, in the order they are looked in, where a
 // static site's index.html may be: the app's own folder first.
@@ -83,13 +87,72 @@ func StaticRoot(dir string) (string, bool) {
 
 // static is the App of a static site whose index.html is in sub of dir.
 func static(dir, sub string) App {
+	return App{Kind: Static, Label: labels[Static], Manager: "npm", InstallDir: dir, Site: sub, Dev: StaticDev(sub, ""), Env: []string{"BROWSER=none"}}
+}
+
+// StaticDev starts Vite on a static site whose index.html is in sub: the
+// Vite at vite (its bin/vite.js) when Vicent has one, else one fetched by
+// npx. Vite's cache (node_modules/.vite) is kept out of git by the caller.
+func StaticDev(sub, vite string) []string {
 	dev := []string{"npx", "--yes", StaticVite}
+	if vite != "" {
+		dev = []string{"node", vite}
+	}
 	if sub != "" {
 		dev = append(dev, sub)
 	}
-	// Vite's cache (node_modules/.vite) is kept out of git by the caller.
-	dev = append(dev, "--port", Port, "--strictPort", "--host", "127.0.0.1")
-	return App{Kind: Static, Label: labels[Static], Manager: "npm", InstallDir: dir, Dev: dev, Env: []string{"BROWSER=none"}}
+	return append(dev, "--port", Port, "--strictPort", "--host", "127.0.0.1")
+}
+
+// FindVite is the newest Vite installed in one of dirs (the folders of
+// Vicent's own projects), as the path of its bin/vite.js; "" when none is.
+func FindVite(dirs ...string) string {
+	best, bestV := "", []int(nil)
+	for _, d := range dirs {
+		pkg := filepath.Join(d, "node_modules", "vite")
+		bin := filepath.Join(pkg, "bin", "vite.js")
+		if fi, err := os.Stat(bin); err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		var m struct {
+			Version string `json:"version"`
+		}
+		b, err := os.ReadFile(filepath.Join(pkg, "package.json"))
+		if err != nil || json.Unmarshal(b, &m) != nil {
+			continue
+		}
+		v := semver(m.Version)
+		if v == nil {
+			continue
+		}
+		if bestV == nil || newer(v, bestV) {
+			best, bestV = bin, v
+		}
+	}
+	return best
+}
+
+var semverRe = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)`)
+
+func semver(s string) []int {
+	m := semverRe.FindStringSubmatch(s)
+	if m == nil {
+		return nil
+	}
+	v := make([]int, 3)
+	for i := range v {
+		v[i], _ = strconv.Atoi(m[i+1])
+	}
+	return v
+}
+
+func newer(a, b []int) bool {
+	for i := range a {
+		if a[i] != b[i] {
+			return a[i] > b[i]
+		}
+	}
+	return false
 }
 
 // ErrNoScript is an app whose package.json has nothing to start.

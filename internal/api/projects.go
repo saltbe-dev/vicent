@@ -578,6 +578,9 @@ func (s *Server) open(p state.Project) (*live, error) {
 func (s *Server) guestDev(d *devserver.Server, p state.Project) {
 	root := p.Repo()
 	app, err := webapp.Detect(root, p.Dir)
+	if err == nil && app.Kind == webapp.Static {
+		app.Dev = webapp.StaticDev(app.Site, s.ownVite())
+	}
 	if p.Brine != nil {
 		d.Stamp = true
 		own := false
@@ -603,6 +606,18 @@ func (s *Server) guestDev(d *devserver.Server, p state.Project) {
 			d.Prepare = func() error { return webapp.WriteViteConfig(root, p.Dir) }
 		}
 	}
+}
+
+// ownVite is the newest Vite installed in one of Vicent's own projects
+// (made from its template), to serve a static site with no download.
+func (s *Server) ownVite() string {
+	var dirs []string
+	for _, p := range s.Store.Projects() {
+		if p.Brine == nil {
+			dirs = append(dirs, p.Dir)
+		}
+	}
+	return webapp.FindVite(dirs...)
 }
 
 // ErrOtherBusy is another project still working when this one asks for the

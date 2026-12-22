@@ -145,3 +145,30 @@ func TestDetectStatic(t *testing.T) {
 		t.Errorf("an empty folder: %v", err)
 	}
 }
+
+// A static site is served by the newest Vite Vicent's projects have, and
+// by one fetched with npx only when none has one.
+func TestStaticVite(t *testing.T) {
+	put := func(dir, version string) {
+		pkg := filepath.Join(dir, "node_modules", "vite")
+		_ = os.MkdirAll(filepath.Join(pkg, "bin"), 0o755)
+		_ = os.WriteFile(filepath.Join(pkg, "bin", "vite.js"), []byte("//"), 0o644)
+		_ = os.WriteFile(filepath.Join(pkg, "package.json"), []byte(`{"version":"`+version+`"}`), 0o644)
+	}
+	a, b, c, none := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	put(a, "8.4.4")
+	put(b, "8.10.0")
+	put(c, "not a version")
+	if got := FindVite(none, a, c, b); got != filepath.Join(b, "node_modules", "vite", "bin", "vite.js") {
+		t.Errorf("found %q", got)
+	}
+	if got := FindVite(none); got != "" {
+		t.Errorf("found %q in a folder with none", got)
+	}
+	if got := strings.Join(StaticDev("public", "/v/bin/vite.js"), " "); got != "node /v/bin/vite.js public --port {port} --strictPort --host 127.0.0.1" {
+		t.Errorf("with Vicent's own: %s", got)
+	}
+	if got := strings.Join(StaticDev("", ""), " "); got != "npx --yes vite@8 --port {port} --strictPort --host 127.0.0.1" {
+		t.Errorf("as a last resort: %s", got)
+	}
+}
