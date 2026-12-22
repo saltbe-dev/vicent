@@ -132,6 +132,37 @@ echo '{"type":"turn.completed","usage":{}}'
 
 // Inside Brine, Brine says which CLIs are connected and their models; the
 // page reads it, and a CLI Brine did not name is not connected.
+// Brine calls Antigravity "antigravity"; Vicent, "agy". Either way it is
+// connected, and can be chosen.
+func TestBrineAntigravity(t *testing.T) {
+	e := startEmbedded(t)
+	body := json.RawMessage(`{"clis":[{"id":"claude","connected":false},{"id":"codex","connected":false},{"id":"gemini","connected":false},{"id":"antigravity","name":"Antigravity","connected":true}]}`)
+	if code := e.bridgeJSON("PUT", "/api/brine/clis", body, nil); code != 200 {
+		t.Fatalf("put: %d", code)
+	}
+	var m modelsView
+	e.json("GET", "/api/models", nil, &m)
+	if len(m.CLIs) != 4 || m.CLIs[3].ID != "agy" || !m.CLIs[3].Connected || m.CLIs[0].Connected {
+		t.Fatalf("after Brine says Antigravity is connected: %+v", m.CLIs)
+	}
+	if code := e.json("PUT", "/api/models", map[string]any{"cli": "antigravity", "model": ""}, nil); code != 200 {
+		t.Fatalf("choose Antigravity by Brine's name: %d", code)
+	}
+	e.json("GET", "/api/models", nil, &m)
+	if m.Choice.CLI != "agy" {
+		t.Errorf("chosen by Brine's name: %+v", m.Choice)
+	}
+	// The old name still works, and a list with both keeps the connected one.
+	both := json.RawMessage(`{"clis":[{"id":"agy","connected":false},{"id":"antigravity","connected":true}]}`)
+	if code := e.bridgeJSON("PUT", "/api/brine/clis", both, nil); code != 200 {
+		t.Fatalf("put both: %d", code)
+	}
+	e.json("GET", "/api/models", nil, &m)
+	if !m.CLIs[3].Connected {
+		t.Errorf("with both names: %+v", m.CLIs[3])
+	}
+}
+
 func TestBrineCLIs(t *testing.T) {
 	e := startEmbedded(t)
 	var m modelsView

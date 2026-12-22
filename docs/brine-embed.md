@@ -191,7 +191,10 @@ PUT /api/brine/clis
 - `resets_at` is when a limited CLI comes back, in Unix milliseconds; 0 is unknown. An
   RFC 3339 string, `null` or no field are taken too, and a field Vicent does not know never
   refuses the list.
-- `id` is one of the four above; others are ignored. A CLI Brine does not name is not
+- `id` is one of the four above; others are ignored. Antigravity is `antigravity` in
+  Brine's list (its `vicent-tab.md`) and `agy` in Vicent: both are taken, and anywhere a CLI
+  is named to Vicent (`PUT /api/models` too); Vicent answers with `agy`. A list with both
+  keeps the one that is connected. A CLI Brine does not name is not
   connected. `models` may be left out: Vicent then offers what it knows of that CLI. `id` ""
   is the CLI's own default model.
 - `cheap` (added to the proposal) marks the model the small runs use: a repair of a screen
@@ -208,7 +211,9 @@ PUT /api/brine/clis
     browser for pictures, a CLI) gets an allowlist of plain variables (`PATH`, `HOME`, the
     language, proxies and certificates, where Node's tools live), never Vicent's whole
     environment, plus what Brine lent the app. Each CLI gets its own variables only;
-    Antigravity gets `GEMINI_API_KEY` too.
+    Antigravity gets `GEMINI_API_KEY` too, and `BRINE_KEYRING`; its keyring is found under
+    `HOME` (`~/.local/share/keyrings`, or `XDG_DATA_HOME`), and its command `agy` on
+    `PATH`, as Brine mounts it. The same for a project from Brine and one of Vicent's own.
   - Codex with an API key is signed in with `codex login --with-api-key` in a `CODEX_HOME`
     of Vicent's own (`<data>/codex-home`), never the folder Brine mounts; the key is then out
     of Codex's environment.

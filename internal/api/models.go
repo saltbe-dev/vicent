@@ -72,7 +72,7 @@ func (s *Server) setModel(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	ch := agent.Choice{CLI: in.CLI, Model: in.Model}
+	ch := agent.Choice{CLI: agent.CLIID(in.CLI), Model: in.Model}
 	if !s.clis().Valid(ch) {
 		writeErr(w, http.StatusBadRequest, errors.New("that model is not one Vicent knows"))
 		return
@@ -212,7 +212,7 @@ func (s *Server) continueWith(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	ch := agent.Choice{CLI: in.CLI, Model: in.Model}
+	ch := agent.Choice{CLI: agent.CLIID(in.CLI), Model: in.Model}
 	cli, ok := s.clis().Get(ch.CLI)
 	if !ok || !s.clis().Valid(ch) || !cli.Connected || cli.Limited {
 		writeErr(w, http.StatusBadRequest, errors.New("that model cannot take over now"))

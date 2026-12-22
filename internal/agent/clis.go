@@ -57,6 +57,18 @@ type Choice struct {
 // Opus (never Fable unless they pick it).
 var Default = Choice{CLI: Claude, Model: "opus"}
 
+// aliases are other ids of the CLIs: Brine calls Antigravity
+// "antigravity" (its vicent-tab contract), Vicent "agy", after its command.
+var aliases = map[string]string{"antigravity": Antigravity}
+
+// CLIID is Vicent's own id of the CLI called id ("antigravity" is "agy").
+func CLIID(id string) string {
+	if own, ok := aliases[id]; ok {
+		return own
+	}
+	return id
+}
+
 // Names of the CLIs, as people know them.
 var Names = map[string]string{Claude: "Claude Code", Codex: "Codex", Gemini: "Gemini CLI", Antigravity: "Antigravity"}
 
@@ -148,7 +160,9 @@ func (c *CLIs) SetBrine(list []CLI) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var out []CLI
+	seen := map[string]int{}
 	for _, cli := range list {
+		cli.ID = CLIID(cli.ID)
 		if Names[cli.ID] == "" {
 			continue // a CLI Vicent cannot start
 		}
@@ -158,6 +172,14 @@ func (c *CLIs) SetBrine(list []CLI) {
 		if len(cli.Models) == 0 {
 			cli.Models = known[cli.ID]
 		}
+		// Sent under both its names: the connected one counts.
+		if i, ok := seen[cli.ID]; ok {
+			if cli.Connected && !out[i].Connected {
+				out[i] = cli
+			}
+			continue
+		}
+		seen[cli.ID] = len(out)
 		out = append(out, cli)
 	}
 	c.brine = out

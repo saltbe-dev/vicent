@@ -23,7 +23,7 @@ func TestBaseAndFor(t *testing.T) {
 		held = map[string]string{}
 		mu.Unlock()
 	})
-	Keep(map[string]string{"OPENAI_API_KEY": "sk-o", "GEMINI_API_KEY": "g", "AGY_ACCOUNT": "a", "NOT_A_CLI": "x"})
+	Keep(map[string]string{"OPENAI_API_KEY": "sk-o", "GEMINI_API_KEY": "g", "AGY_ACCOUNT": "a", "BRINE_KEYRING": "k", "NOT_A_CLI": "x"})
 	if os.Getenv("ANTHROPIC_API_KEY") != "" {
 		t.Fatal("still in the environment")
 	}
@@ -42,8 +42,16 @@ func TestBaseAndFor(t *testing.T) {
 			}
 		}
 	}
-	if strings.Contains(strings.Join(For("agy"), " "), "GEMINI_API_KEY=g") == false {
-		t.Error("Antigravity lacks the Gemini key")
+	// Antigravity's sign-in: the Gemini key, Brine's keyring, and the home
+	// its keyrings are under (~/.local/share/keyrings).
+	agy := strings.Join(For("agy"), " ")
+	for _, want := range []string{"GEMINI_API_KEY=g", "BRINE_KEYRING=k", "HOME="} {
+		if !strings.Contains(agy, want) {
+			t.Errorf("Antigravity lacks %s", want)
+		}
+	}
+	if strings.Contains(strings.Join(For("gemini"), " "), "BRINE_KEYRING") {
+		t.Error("Gemini CLI gets Antigravity's keyring")
 	}
 }
 
