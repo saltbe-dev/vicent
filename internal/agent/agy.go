@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -122,7 +123,8 @@ func (r *Runner) runAgy(ctx context.Context, req Request, emit func(Message)) (R
 	}()
 	failed, done := "", false
 	now := func() time.Time { return time.Now().UTC() }
-	p := &proc{bin: bin, dir: dir, args: append(AgyArgs(req, log), r.Extra[Antigravity]...), stdin: agyTurn(firstTurn(req)), cli: Antigravity}
+	bin, args := agyCommand(bin, append(AgyArgs(req, log), r.Extra[Antigravity]...), r.Embedded, exec.LookPath)
+	p := &proc{bin: bin, dir: dir, args: args, stdin: agyTurn(firstTurn(req)), cli: Antigravity}
 	p.each = func(line string) {
 		var ev struct {
 			Event        string `json:"event"`
@@ -191,4 +193,24 @@ func (r *Runner) runAgy(ctx context.Context, req Request, emit func(Message)) (R
 		return res, errors.New("Antigravity ended without finishing the request")
 	}
 	return res, nil
+}
+
+// agyCommand is how Antigravity is started. Its Google sign-in lives in the
+// system keyring: inside Brine there is no desktop to run one, so it goes
+// through brine-keyring (Brine's image), which starts an unlocked keyring on
+// the folder Brine mounts, as Brine's own sessions do.
+func agyCommand(bin string, args []string, embedded bool, look func(string) (string, error)) (string, []string) {
+	if !embedded {
+		return bin, args
+	}
+	k, err := look("brine-keyring")
+	if err != nil {
+		return bin, args
+	}
+	// dbus-run-session ends the bus (and the keyring on it) with the turn:
+	// brine-keyring alone starts a new one each time and leaves it running.
+	if d, err := look("dbus-run-session"); err == nil {
+		return d, append([]string{"--", k, bin}, args...)
+	}
+	return k, append([]string{bin}, args...)
 }
