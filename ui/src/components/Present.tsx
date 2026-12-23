@@ -10,6 +10,15 @@ export function presentScale(f: { width: number; height: number }, w: number, h:
 }
 
 /**
+ * Asks the browser for the whole screen. Call it in the click or key that
+ * opens Present: a browser grants it only there. When it is not given (an
+ * old browser, a frame without the right), Present fills the window.
+ */
+export function fullScreen() {
+  void document.documentElement.requestFullscreen?.().catch(() => {});
+}
+
+/**
  * A frame alone, filling the screen: to present it or watch it play.
  * ← → go to the other frames; Esc (or leaving full screen) comes back.
  */
@@ -24,21 +33,21 @@ export function Present(p: { frames: Frame[]; start: string; preview: string; on
   const many = p.frames.length > 1;
   const go = (d: number) => setI((n) => (n + d + p.frames.length) % p.frames.length);
 
-  // The whole screen when the browser gives it; leaving it comes back.
+  // Leaving the whole screen (Esc, the browser's own way out) comes back.
+  // It is asked for by fullScreen(), in the click or key that opens this:
+  // a browser gives it only then.
   useEffect(() => {
     const el = box.current;
     const back = document.activeElement as HTMLElement | null; // focus goes back there after
     el?.focus();
-    let full = false;
-    el?.requestFullscreen?.()
-      .then(() => (full = true))
-      .catch(() => {}); // not given (an old browser, a frame without the right): the window is used
-    const left = () => {
-      if (full && !document.fullscreenElement) close.current();
+    let full = !!document.fullscreenElement;
+    const changed = () => {
+      if (document.fullscreenElement) full = true;
+      else if (full) close.current();
     };
-    document.addEventListener("fullscreenchange", left);
+    document.addEventListener("fullscreenchange", changed);
     return () => {
-      document.removeEventListener("fullscreenchange", left);
+      document.removeEventListener("fullscreenchange", changed);
       if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
       back?.focus?.();
     };

@@ -14,7 +14,7 @@ import { PickPanel, type QuickOp } from "./PickPanel";
 import { AddFrame } from "./AddFrame";
 import { Library } from "./Library";
 import { Export } from "./Export";
-import { Present } from "./Present";
+import { fullScreen, Present } from "./Present";
 import { ModelPicker, useModels } from "./ModelPicker";
 import { Feed } from "./Feed";
 import { BrandPanel, useLookInRepo } from "./Brand";
@@ -69,6 +69,10 @@ export function ProjectView({ id }: { id: string }) {
   const [exporting, setExporting] = useState(false);
   // The frame shown in full screen.
   const [presenting, setPresenting] = useState<string | null>(null);
+  const present = (fid: string) => {
+    fullScreen();
+    setPresenting(fid);
+  };
   const [feed, setFeed] = useState(false);
   const [keys, setKeys] = useState(false);
   const [zoom, setZoom] = useState(0.5);
@@ -367,7 +371,7 @@ export function ProjectView({ id }: { id: string }) {
       if (e.metaKey || e.ctrlKey) return;
       if (presenting) return; // its own keys
       if (e.key === "?") setKeys(true);
-      else if (e.key === "f" && pv?.preview && frames.length) setPresenting(pick?.frame ?? frames[0].id);
+      else if (e.key === "f" && pv?.preview && frames.length) present(pick?.frame ?? frames[0].id);
       else if (e.key === "0" || e.key === "1") setFitSignal((n) => n + 1);
       else if (e.key === "+" || e.key === "=") setZoomSignal((z) => ({ factor: 1.25, n: z.n + 1 }));
       else if (e.key === "-") setZoomSignal((z) => ({ factor: 1 / 1.25, n: z.n + 1 }));
@@ -475,7 +479,7 @@ export function ProjectView({ id }: { id: string }) {
   const onFrameMenu = (fid: string, a: FrameAction) => {
     const f = frames.find((x) => x.id === fid);
     if (!f || !pv?.preview) return;
-    if (a === "present") setPresenting(fid);
+    if (a === "present") present(fid);
     else if (a === "reload") {
       const el = frameEls.get(fid);
       if (el) el.src = pv.preview + f.path;
@@ -565,7 +569,7 @@ export function ProjectView({ id }: { id: string }) {
           type="button"
           className="btn btn-ghost btn-icon shrink-0"
           disabled={!frames.length || !pv?.preview}
-          onClick={() => setPresenting(pick?.frame ?? frames[0].id)}
+          onClick={() => present(pick?.frame ?? frames[0].id)}
           aria-label="Full screen"
           title="Full screen (F)"
         >
