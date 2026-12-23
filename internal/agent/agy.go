@@ -122,6 +122,7 @@ func (r *Runner) runAgy(ctx context.Context, req Request, emit func(Message)) (R
 		}
 	}()
 	failed, done := "", false
+	var said strings.Builder
 	now := func() time.Time { return time.Now().UTC() }
 	bin, args := agyCommand(bin, append(AgyArgs(req, log), r.Extra[Antigravity]...), r.Embedded, exec.LookPath)
 	p := &proc{bin: bin, dir: dir, args: args, stdin: agyTurn(firstTurn(req)), cli: Antigravity}
@@ -155,11 +156,17 @@ func (r *Runner) runAgy(ctx context.Context, req Request, emit func(Message)) (R
 		case "step_update":
 			s := ev.Step
 			switch {
-			case s.Type == "agent_response" && s.State == "DONE":
-				if t := strings.TrimSpace(s.Text); t != "" {
+			case s.Type == "agent_response":
+				// The answer comes in pieces, the last with DONE.
+				said.WriteString(s.Text)
+				if s.State != "DONE" {
+					break
+				}
+				if t := strings.TrimSpace(said.String()); t != "" {
 					emit(Message{Kind: "text", Text: t, At: now()})
 					res.Text, res.Shown = t, true
 				}
+				said.Reset()
 			case s.Type == "tool" && s.State == "DONE" && s.Tool.Name == "call_mcp_tool":
 				var call struct {
 					Server string          `json:"ServerName"`

@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -35,5 +37,29 @@ func TestAgyCommandKeyring(t *testing.T) {
 		if bin != "/usr/local/bin/agy" || !slices.Equal(got, args) {
 			t.Fatalf("embedded=%v: %s %v", c.embedded, bin, got)
 		}
+	}
+}
+
+// Antigravity sends its answer in pieces, the last with DONE: the chat
+// shows all of it (as a real run of agy 2026-12 does).
+func TestAgyAnswerInPieces(t *testing.T) {
+	dir := t.TempDir()
+	r := &Runner{Self: "/bin/true", RunsDir: filepath.Join(dir, "runs"), Bins: map[string]string{}}
+	step := func(state, text string) string {
+		return `printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"a1","state":"` + state + `","step_type":"agent_response","text_delta":"` + text + `"}}'`
+	}
+	r.Bins[Antigravity] = fakeCLI(t, dir, "agy", step("ACTIVE", "GIF é um for")+"\n"+step("ACTIVE", "mato de image")+"\n"+step("DONE", "m.\\n")+`
+printf '%s\n' '{"event":"result","result":{"conversation_id":"a1","status":"SUCCESS","response":"GIF é um formato de imagem.\n"}}'`)
+	var said []string
+	res, err := r.Run(context.Background(), Request{CLI: Antigravity, ProjectID: "p", Dir: dir, Prompt: "hi"}, func(m Message) {
+		if m.Kind == "text" {
+			said = append(said, m.Text)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(said) != 1 || said[0] != "GIF é um formato de imagem." || res.Text != said[0] {
+		t.Fatalf("said %q, result %q", said, res.Text)
 	}
 }
