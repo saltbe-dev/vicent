@@ -8,7 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 	"github.com/saltbe-dev/vicent/internal/pptx"
 	"github.com/saltbe-dev/vicent/internal/project"
 	"github.com/saltbe-dev/vicent/internal/shot"
+	"github.com/saltbe-dev/vicent/internal/video"
 )
 
 func init() {
@@ -28,7 +32,7 @@ func init() {
 const MaxExport = 40
 
 // export renders frames to a file the browser downloads: PNG (one frame,
-// or a zip), one PDF (a page per frame, text kept as text) or a PowerPoint
+// or a zip), an MP4 or GIF of the frame playing (or a zip), one PDF (a page per frame, text kept as text) or a PowerPoint
 // deck (a slide per frame, its text as editable text boxes; or, for
 // pptx-images, each slide just the frame's picture, exact everywhere).
 func (s *Server) export(w http.ResponseWriter, r *http.Request) {
@@ -39,13 +43,33 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	format := q.Get("format")
-	if format != "png" && format != "pdf" && format != "pptx" && format != "pptx-images" {
-		writeErr(w, http.StatusBadRequest, errors.New("format must be png, pdf, pptx or pptx-images"))
+	moving := format == "mp4" || format == "gif"
+	if format != "png" && format != "pdf" && format != "pptx" && format != "pptx-images" && !moving {
+		writeErr(w, http.StatusBadRequest, errors.New("format must be png, pdf, pptx, pptx-images, mp4 or gif"))
 		return
 	}
 	scale := 1.0
-	if q.Get("scale") == "2" {
+	if q.Get("scale") == "2" && format != "gif" {
 		scale = 2
+	}
+	seconds := 5.0
+	if v := q.Get("seconds"); v != "" {
+		n, err := strconv.ParseFloat(v, 64)
+		if err != nil || n < 1 || n > shot.MaxRecord {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("seconds must be 1 to %d", shot.MaxRecord))
+			return
+		}
+		seconds = n
+	}
+	var ff *video.FFmpeg
+	if moving {
+		if s.Videos != nil {
+			ff = s.Videos.Store.FF
+		}
+		if ff == nil {
+			s.fail(w, video.ErrNoFFmpeg)
+			return
+		}
 	}
 	if s.Shooter == nil {
 		s.fail(w, shot.ErrNoBrowser)
@@ -63,6 +87,10 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(frames) == 0 {
 		writeErr(w, http.StatusBadRequest, errors.New("there are no frames to export"))
+		return
+	}
+	if moving && len(frames) > MaxClips {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("too many frames for a video at once: at most %d", MaxClips))
 		return
 	}
 	if len(frames) > MaxExport {
@@ -142,6 +170,41 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ctype, name = "application/pdf", name+".pdf"
+	case "mp4", "gif":
+		clips := make([][]byte, 0, len(frames))
+		for _, f := range frames {
+			b, err := s.clip(ctx, se, ff, sf(f), scale, seconds, format == "gif")
+			if err != nil {
+				s.fail(w, fmt.Errorf("frame %s: %w", f.ID, err))
+				return
+			}
+			clips = append(clips, b)
+		}
+		ctype = "video/mp4"
+		if format == "gif" {
+			ctype = "image/gif"
+		}
+		if len(clips) == 1 {
+			body.Write(clips[0])
+			name += "." + format
+			break
+		}
+		z := zip.NewWriter(&body)
+		for i, f := range frames {
+			fw, err := z.CreateHeader(&zip.FileHeader{Name: fmt.Sprintf("%02d-%s.%s", i+1, f.ID, format), Method: zip.Store, Modified: time.Now()})
+			if err == nil {
+				_, err = fw.Write(clips[i])
+			}
+			if err != nil {
+				s.fail(w, err)
+				return
+			}
+		}
+		if err := z.Close(); err != nil {
+			s.fail(w, err)
+			return
+		}
+		ctype, name = "application/zip", name+"-"+format+".zip"
 	case "pptx-images":
 		// Exact slides: each the frame's picture, nothing to edit.
 		var slides []pptx.Slide
@@ -188,6 +251,40 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", fmt.Sprint(body.Len()))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Write(body.Bytes())
+}
+
+// MaxClips is how many frames one video export records.
+const MaxClips = 8
+
+// clip records a frame for seconds and returns the MP4 or GIF: 30
+// pictures a second for a video, 15 for a GIF (lighter, and enough for
+// one), in a folder of its own that is removed after.
+func (s *Server) clip(ctx context.Context, se *shot.Session, ff *video.FFmpeg, f shot.Frame, scale, seconds float64, gif bool) ([]byte, error) {
+	tmp := filepath.Join(s.Data, "tmp")
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp(tmp, "clip-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	fps := 30
+	if gif {
+		fps = 15
+	}
+	if _, err := se.Record(f, scale, seconds, fps, dir, nil); err != nil {
+		return nil, err
+	}
+	out := filepath.Join(dir, "clip.mp4")
+	if gif {
+		out = filepath.Join(dir, "clip.gif")
+	}
+	w, h := int(float64(f.Width)*scale), int(float64(f.Height)*scale)
+	if err := ff.Clip(ctx, dir, fps, w, h, gif, out); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(out)
 }
 
 // pickFrames is the frames a list of ids names (all when empty), in the

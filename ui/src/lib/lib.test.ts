@@ -202,6 +202,18 @@ describe("export", () => {
     expect(exportURL("p1", "png", ["home"], 2)).toBe("/api/projects/p1/export?format=png&frames=home&scale=2");
     expect(exportURL("p1", "pptx", [], 2)).toBe("/api/projects/p1/export?format=pptx");
     expect(exportURL("p1", "pptx-images", ["a"])).toBe("/api/projects/p1/export?format=pptx-images&frames=a");
+    expect(exportURL("p1", "mp4", ["chip"], 2, 10)).toBe("/api/projects/p1/export?format=mp4&frames=chip&scale=2&seconds=10");
+    expect(exportURL("p1", "gif", ["chip"], 2)).toBe("/api/projects/p1/export?format=gif&frames=chip&seconds=5");
+  });
+});
+
+describe("full screen", () => {
+  it("shows a frame as large as fits, never cut", async () => {
+    const { presentScale } = await import("../components/Present");
+    expect(presentScale({ width: 640, height: 640 }, 1440, 900)).toBeCloseTo(900 / 640);
+    expect(presentScale({ width: 390, height: 844 }, 1440, 900)).toBeCloseTo(900 / 844);
+    expect(presentScale({ width: 1920, height: 1080 }, 1440, 900)).toBeCloseTo(0.75);
+    expect(presentScale({ width: 0, height: 10 }, 100, 100)).toBe(1);
   });
 });
 

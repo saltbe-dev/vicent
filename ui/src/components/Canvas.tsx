@@ -3,7 +3,7 @@ import type { Frame, Screen } from "../lib/api";
 import { fit, fitPad, inside, openArea, pinch, showsSize, troubleWords, visible, zoomAt, zoomIn, type Point, type Rect, type View } from "../lib/canvas";
 
 /** The sandbox of a frame: the page runs, but cannot reach the UI around it. */
-const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads";
+export const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads";
 
 interface Props {
   frames: Frame[];
@@ -17,7 +17,7 @@ interface Props {
   /** The pointer came into a frame's page, or left it. */
   onFramePointer?: (id: string, inside: boolean) => void;
   onMoveFrame: (id: string, x: number, y: number) => void;
-  onFrameMenu: (id: string, action: "remove" | "reload" | "tab") => void;
+  onFrameMenu: (id: string, action: FrameAction) => void;
   fitSignal: number;
   onZoom: (z: number) => void;
   /** Told whenever what the canvas shows moved (a pan, a zoom, a new size). */
@@ -34,6 +34,9 @@ interface Props {
   /** What stands in an empty frame while the app is not up. */
   waiting?: string;
 }
+
+/** What a frame's menu does. */
+export type FrameAction = "present" | "reload" | "tab" | "remove";
 
 type Drag =
   | { kind: "pan"; sx: number; sy: number; vx: number; vy: number }
@@ -445,7 +448,7 @@ function SampleMark({ screen, size, onRemove }: { screen: Screen; size: number; 
   );
 }
 
-function FrameMenu({ onAction }: { onAction: (a: "remove" | "reload" | "tab") => void }) {
+function FrameMenu({ onAction }: { onAction: (a: FrameAction) => void }) {
   const [open, setOpen] = useState(false);
   return (
     <span className="relative" onPointerDown={(e) => e.stopPropagation()}>
@@ -463,6 +466,7 @@ function FrameMenu({ onAction }: { onAction: (a: "remove" | "reload" | "tab") =>
         >
           {(
             [
+              ["present", "Full screen"],
               ["reload", "Reload"],
               ["tab", "Open in a tab"],
               ["remove", "Remove frame"],

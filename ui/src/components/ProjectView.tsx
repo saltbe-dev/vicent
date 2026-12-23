@@ -1,19 +1,20 @@
 import { ask } from "../lib/ask";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, Download, Frame as FrameIcon, History as HistoryIcon, MessageSquare, Minus, Palette, Keyboard, LayoutGrid, MousePointer2, Plus, Send, Shapes, Undo2, X } from "lucide-react";
+import { ArrowLeft, Download, Frame as FrameIcon, History as HistoryIcon, MessageSquare, Maximize, Minus, Palette, Keyboard, LayoutGrid, MousePointer2, Plus, Send, Shapes, Undo2, X } from "lucide-react";
 import { api, listen, type DevStatus, type Frame, type HistoryEntry, type Message, type ProjectView as PV, type RunInfo, type Token, type Component, type Screen, type SessionLink } from "../lib/api";
 import { pickBody, pickCommand, pickStep, readPick, type Box, type PickCommand, type PickMessage, type PickRect, type PickStep } from "../lib/pick";
 import { lastUndoable } from "../lib/history";
 import { starters } from "../lib/starters";
 import { embed, readWatch, returnedFromBrine, reviewClosedFromBrine, tellBrine } from "../lib/embed";
 import { go } from "../App";
-import { Canvas } from "./Canvas";
+import { Canvas, type FrameAction } from "./Canvas";
 import { Chat } from "./Chat";
 import { History } from "./History";
 import { PickPanel, type QuickOp } from "./PickPanel";
 import { AddFrame } from "./AddFrame";
 import { Library } from "./Library";
 import { Export } from "./Export";
+import { Present } from "./Present";
 import { ModelPicker, useModels } from "./ModelPicker";
 import { Feed } from "./Feed";
 import { BrandPanel, useLookInRepo } from "./Brand";
@@ -32,6 +33,7 @@ const KEYS: [string, string][] = [
   ["Enter", "Write the request for what is selected, then send it"],
   ["Esc", "Let go of the selection, then leave Select"],
   ["Ctrl Z", "Undo the last change (⌘ Z on a Mac)"],
+  ["F", "Show a frame in full screen (← → the others, Esc to come back)"],
   ["+ −", "Zoom in or out"],
   ["0", "Fit every frame"],
   ["?", "Show this list"],
@@ -65,6 +67,8 @@ export function ProjectView({ id }: { id: string }) {
   const [panel, setPanel] = useState(true);
   const [adding, setAdding] = useState(false);
   const [exporting, setExporting] = useState(false);
+  // The frame shown in full screen.
+  const [presenting, setPresenting] = useState<string | null>(null);
   const [feed, setFeed] = useState(false);
   const [keys, setKeys] = useState(false);
   const [zoom, setZoom] = useState(0.5);
@@ -361,7 +365,9 @@ export function ProjectView({ id }: { id: string }) {
         return;
       }
       if (e.metaKey || e.ctrlKey) return;
+      if (presenting) return; // its own keys
       if (e.key === "?") setKeys(true);
+      else if (e.key === "f" && pv?.preview && frames.length) setPresenting(pick?.frame ?? frames[0].id);
       else if (e.key === "0" || e.key === "1") setFitSignal((n) => n + 1);
       else if (e.key === "+" || e.key === "=") setZoomSignal((z) => ({ factor: 1.25, n: z.n + 1 }));
       else if (e.key === "-") setZoomSignal((z) => ({ factor: 1 / 1.25, n: z.n + 1 }));
@@ -466,10 +472,11 @@ export function ProjectView({ id }: { id: string }) {
       api.project(id).then((v) => setFrames(v.config.frames));
     });
   };
-  const onFrameMenu = (fid: string, a: "remove" | "reload" | "tab") => {
+  const onFrameMenu = (fid: string, a: FrameAction) => {
     const f = frames.find((x) => x.id === fid);
     if (!f || !pv?.preview) return;
-    if (a === "reload") {
+    if (a === "present") setPresenting(fid);
+    else if (a === "reload") {
       const el = frameEls.get(fid);
       if (el) el.src = pv.preview + f.path;
     } else if (a === "tab") window.open(pv.preview + f.path, "_blank", "noopener");
@@ -553,6 +560,16 @@ export function ProjectView({ id }: { id: string }) {
           title={last ? `Undo: ${last.subject.replace(/^vicent: /, "")} (Ctrl+Z)` : "Nothing to undo"}
         >
           <Undo2 />
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost btn-icon shrink-0"
+          disabled={!frames.length || !pv?.preview}
+          onClick={() => setPresenting(pick?.frame ?? frames[0].id)}
+          aria-label="Full screen"
+          title="Full screen (F)"
+        >
+          <Maximize />
         </button>
         <button type="button" className="btn btn-ghost btn-icon hidden md:inline-flex" onClick={() => setKeys(true)} aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">
           <Keyboard />
@@ -814,6 +831,7 @@ export function ProjectView({ id }: { id: string }) {
         </Modal>
       )}
       {feed && <Feed project={id} frames={frames} onClose={() => setFeed(false)} />}
+      {presenting && pv?.preview && <Present frames={frames} start={presenting} preview={pv.preview} onClose={() => setPresenting(null)} />}
       {exporting && pv && <Export project={id} name={pv.project.name} frames={frames} onClose={() => setExporting(false)} />}
       {adding && pv && (
         <AddFrame
