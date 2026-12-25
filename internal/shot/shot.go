@@ -265,11 +265,13 @@ func (se *Session) PDF(f Frame) ([]byte, error) {
 // Page loads a frame in a new tab at its size and runs fn there once the
 // page has rendered.
 func (se *Session) Page(f Frame, scale float64, fn func(ctx context.Context) error) error {
-	return se.page(f, scale, nil, fn)
+	return se.page(f, scale, 0, nil, fn)
 }
 
-// page is Page, with before run in the tab before the page loads.
-func (se *Session) page(f Frame, scale float64, before, fn func(ctx context.Context) error) error {
+// page is Page, with before run in the tab before the page loads. extra is
+// time fn may take on top of the frame's timeout (a recording takes many
+// pictures); loading the page still has only the timeout.
+func (se *Session) page(f Frame, scale float64, extra time.Duration, before, fn func(ctx context.Context) error) error {
 	if err := f.check(se.origin); err != nil {
 		return err
 	}
@@ -283,7 +285,7 @@ func (se *Session) page(f Frame, scale float64, before, fn func(ctx context.Cont
 	}
 	tctx, cancel := chromedp.NewContext(se.bctx)
 	defer cancel()
-	tctx, cancelT := context.WithTimeout(tctx, timeout)
+	tctx, cancelT := context.WithTimeout(tctx, timeout+extra)
 	defer cancelT()
 
 	// Open the tab at the frame's size, then hold every request of the

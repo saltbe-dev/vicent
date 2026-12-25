@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // A recording holds the page's time: a CSS animation, a
@@ -100,4 +101,40 @@ func abs(n int) int {
 		return -n
 	}
 	return n
+}
+
+// A recording gets time for its pictures on top of the frame's timeout: a
+// few seconds of video at a frame's size used to stop at "the page took too
+// long to render" on a small server, where a still frame was fine.
+func TestRecordOutlastsTheFrameTimeout(t *testing.T) {
+	bin := Find()
+	if bin == "" {
+		t.Skip("no browser")
+	}
+	preview := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(`<!doctype html><html><body style="margin:0;background:linear-gradient(90deg,#123,#4af)">
+<div style="width:200px;height:200px;background:#f80;animation:s 1s linear infinite"></div>
+<style>@keyframes s{to{transform:rotate(360deg)}}</style></body></html>`))
+	}))
+	defer preview.Close()
+	// A timeout far shorter than the pictures take, as on a slow computer.
+	s := &Shooter{Browser: bin, TempDir: t.TempDir(), Timeout: 1500 * time.Millisecond,
+		NoSandbox: os.Getenv("VICENT_BROWSER_NO_SANDBOX") == "1"}
+	se, err := s.Open(context.Background(), preview.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer se.Close()
+	start := time.Now()
+	n, err := se.Record(Frame{ID: "big", Path: "/frames/big", Width: 1280, Height: 720}, 1, 2, 30, t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("after %s: %v", time.Since(start).Round(time.Millisecond), err)
+	}
+	if n != 60 {
+		t.Fatalf("%d pictures, want 60", n)
+	}
+	if time.Since(start) < 1500*time.Millisecond {
+		t.Logf("the pictures took %s, under the timeout: this computer is too fast to show the old bug", time.Since(start).Round(time.Millisecond))
+	}
 }

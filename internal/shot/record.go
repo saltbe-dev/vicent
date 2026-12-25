@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
@@ -17,6 +18,12 @@ var clockJS string
 
 // MaxRecord is the longest recording, in seconds.
 const MaxRecord = 30
+
+// perPicture is the time a recording allows for each picture on top of the
+// frame's timeout: a PNG at the frame's size on a small server, with room.
+// Without it a few seconds of video (150 pictures at 30 a second) ran past
+// the 30 s a still frame gets.
+const perPicture = 800 * time.Millisecond
 
 // Record plays a frame for seconds and writes one PNG per picture, fps a
 // second, into dir as f00001.png, f00002.png… The page's time is held by
@@ -34,7 +41,7 @@ func (se *Session) Record(f Frame, scale, seconds float64, fps int, dir string, 
 	total := int(seconds*float64(fps) + 0.5)
 	step := 1000 / float64(fps)
 	n := 0
-	err := se.page(f, scale, func(ctx context.Context) error {
+	err := se.page(f, scale, time.Duration(total)*perPicture, func(ctx context.Context) error {
 		_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: clockJS})
 		return err
 	}, func(ctx context.Context) error {
