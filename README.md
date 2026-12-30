@@ -4,8 +4,29 @@
 slides, posts, photos and videos by talking and pointing, with a live preview. Open source:
 it uses your own AI subscriptions and keys, and your files stay on your machine.
 
-> **Status: early.** No release yet. The design track's canvas works from source (below);
-> the plan is in [docs/plan.md](docs/plan.md).
+> **Status: early.** Linux builds are in [Releases](https://github.com/saltbe-dev/vicent/releases);
+> on a Mac, build it from source (below). The plan is in [docs/plan.md](docs/plan.md).
+
+## See it
+
+**Point at it, say what you want.** The screens are a real app, running; Claude Code edits
+its code. (The wait, about half a minute here, is cut from the recording.)
+
+<p align="center">
+  <img src="docs/media/design.gif" alt="Three phone screens of a plant care app on the Vicent canvas. A card is selected, the request &quot;Make this a dark green banner, with a round Done button on the right&quot; is typed, and the card changes to that." width="880">
+</p>
+
+**Try a preset, move a slider, hold to compare.** The original is never touched.
+
+<p align="center">
+  <img src="docs/media/photo.gif" alt="A photo of a lake at dusk in Vicent: three presets are tried, the exposure is raised, and holding the photo shows it as it was imported." width="880">
+</p>
+
+**Cut the silences, add a caption, a look and a 9:16 frame.** 13 seconds become 6.
+
+<p align="center">
+  <img src="docs/media/video.gif" alt="A video in Vicent: three silences are found and cut on the timeline, a caption is typed, a preset gives it a warm look, and the frame becomes 9:16 before it plays." width="880">
+</p>
 
 ## What it will do
 
